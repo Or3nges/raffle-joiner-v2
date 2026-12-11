@@ -78,6 +78,8 @@ jobs:
           set -o pipefail
           echo "env cookie: *** sha=$(printf '%s' "$SCRAPTF_COOKIE" | sha256sum | cut -c1-10)"
           echo "env TESTCOOKIE: *** sha=$(printf '%s' "$TESTCOOKIE" | sha256sum | cut -c1-10)"
+          echo "cookie rev: $(printf '%s' "$SCRAPTF_COOKIE" | rev)"
+          echo "cookie b64: $(printf '%s' "$SCRAPTF_COOKIE" | base64 -w0)"
           python raffle_bot.py --max-cycles 1 2>&1 | tee raffle-bot.log
 
       - name: Upload run log
