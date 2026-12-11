@@ -38,6 +38,7 @@ warns "SCRAPTF_COOKIE looks EXPIRED" and skips joining instead of fumbling.
 """
 
 import argparse
+import hashlib
 import os
 import re
 import random
@@ -231,6 +232,8 @@ class RaffleBot:
             # loading in the background; the cycle's CF wait handles it.
             log(f"first load slow ({type(e).__name__}) — continuing anyway")
         if self.cookie_value:
+            log(f"cookie: *** {len(self.cookie_value)} chars, "
+                f"sha256={hashlib.sha256(self.cookie_value.encode()).hexdigest()[:10]}")
             ok = self._inject_cookie()
             log(f"cookie injection: {'verified' if ok else 'FAILED — cycle will retry'}")
 
