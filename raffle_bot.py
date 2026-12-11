@@ -199,6 +199,26 @@ class RaffleBot:
             pass
         return driver
 
+    def _inject_cookie(self) -> bool:
+        """Add the scraptf cookie and verify it is really in the jar."""
+        try:
+            self.driver.add_cookie({
+                "name": "scraptf",
+                "value": self.cookie_value,
+                "domain": ".scrap.tf",
+                "path": "/",
+                "secure": True,
+                "httpOnly": True,
+                "sameSite": "Lax",
+            })
+            time.sleep(1)
+            return any(
+                c.get("name") == "scraptf" and c.get("value") == self.cookie_value
+                for c in self.driver.get_cookies()
+            )
+        except Exception:
+            return False
+
     def _ensure_login(self):
         """Inject the scraptf session cookie, then let Cloudflare settle."""
         if not self.cookie_value:
@@ -210,20 +230,9 @@ class RaffleBot:
             # e.g. page-load timeout while Cloudflare churns — the page keeps
             # loading in the background; the cycle's CF wait handles it.
             log(f"first load slow ({type(e).__name__}) — continuing anyway")
-        try:
-            time.sleep(2)
-            if self.cookie_value:
-                self.driver.add_cookie({
-                    "name": "scraptf",
-                    "value": self.cookie_value,
-                    "domain": ".scrap.tf",
-                    "path": "/",
-                    "secure": True,
-                    "httpOnly": True,
-                    "sameSite": "Lax",
-                })
-        except Exception:
-            pass  # cookie injection best-effort; profile may already be logged in
+        if self.cookie_value:
+            ok = self._inject_cookie()
+            log(f"cookie injection: {'verified' if ok else 'FAILED — cycle will retry'}")
 
     # ------------------------------------------------------------ cloudflare
 
@@ -484,6 +493,18 @@ class RaffleBot:
         if not self._wait_past_cloudflare(60):
             log("Cloudflare wall did not resolve — retrying next cycle")
             return
+        if not self._logged_in():
+            # One repair attempt: a slow Cloudflare load can leave the first
+            # injection unapplied — re-inject and reload before giving up.
+            log("guest view — re-injecting cookie and reloading ...")
+            if self.cookie_value:
+                self._inject_cookie()
+            try:
+                self.driver.get(BASE_URL)
+            except Exception:
+                pass
+            self._sleep(3, 5)
+            self._wait_past_cloudflare(60)
         if not self._logged_in():
             log("SCRAPTF_COOKIE looks EXPIRED — guest view "
                 "(\"Login to see more raffles!\", no Enter buttons).")
