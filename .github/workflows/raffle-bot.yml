@@ -1,0 +1,84 @@
+name: Raffle bot
+
+# Headful (non-headless) Chromium on GitHub's free runners via Xvfb.
+#  - schedule:      every 30 minutes (GitHub cron can be a few min late — fine for raffles)
+#  - workflow_dispatch: run on demand from the Actions tab
+#  - while a run is live, the "noVNC stream" step prints a URL you can open
+#    in any browser to WATCH the real Chrome window work.
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raffle-bot
+  cancel-in-progress: false
+
+jobs:
+  raffle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Cache Chrome profile (keeps Cloudflare cf_clearance between runs)
+        uses: actions/cache@v4
+        with:
+          path: "/home/runner/.raffle-joiner-profile"
+          key: "profile-${{ runner.os }}-${{ github.run_id }}"
+          restore-keys: "profile-${{ runner.os }}-"
+        continue-on-error: true
+
+      - name: Start Xvfb (virtual display for the headful browser)
+        run: |
+          sudo apt-get install -y xvfb >/dev/null 2>&1 || true
+          Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+
+      - name: Optional noVNC stream (watch the browser live)
+        run: |
+          sudo apt-get install -y x11vnc websockify novnc >/dev/null 2>&1 || true
+          (x11vnc -display :99 -forever -nopw -rfbport 5900 >/dev/null 2>&1 &)
+          (websockify --web=/usr/share/novnc 6080 localhost:5900 >/dev/null 2>&1 &)
+          wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /tmp/cloudflared || true
+          sudo install -m755 /tmp/cloudflared /usr/local/bin/cloudflared 2>/dev/null || true
+          (cloudflared tunnel --url http://localhost:6080 >/tmp/cf.log 2>&1 &) || true
+          URL=""
+          for i in $(seq 1 20); do
+            URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/cf.log 2>/dev/null | head -1)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          if [ -n "$URL" ]; then
+            echo "::notice title=Watch the bot::Open $URL (noVNC) while this run is live"
+          else
+            echo "noVNC stream unavailable this run (bot still runs headful on Xvfb)"
+          fi
+
+      - name: Run raffle bot (one pass, headful on Xvfb)
+        env:
+          SCRAPTF_COOKIE: "***"
+        run: |
+          set -o pipefail
+          python raffle_bot.py --max-cycles 1 2>&1 | tee raffle-bot.log
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raffle-bot-log
+          path: raffle-bot.log
+          if-no-files-found: ignore
+          retention-days: 7

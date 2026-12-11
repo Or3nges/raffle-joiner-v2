@@ -1,0 +1,252 @@
+[
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1789514800,
+    "httpOnly": false,
+    "name": "cto_bidid",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "yG8_RF9aNnRQZlBqSjdhVHhxdXY0V3BzTlRBVklKeFQ0cERtV1BOVDc0cnJMSzY5OUIzZ1VJRGZDWkRxTmYyNVY1Wkg2eXdGOU1HSXVPRFRqU1JDYUZsTGg1aEpCZ1RVWERnQXBwN1QzcGd4Tkk1RSUzRA"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1755850186,
+    "httpOnly": false,
+    "name": "panoramaId",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "0a48d0a2efa6de6b656fcde03ab0a9fb927ad786f3310aa98b0917d4b4dbc959"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1790358100,
+    "httpOnly": false,
+    "name": "_ga",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "GA1.1.1116527178.1754652052"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1755850186,
+    "httpOnly": false,
+    "name": "panoramaIdType",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "panoDevice"
+  },
+  {
+    "domain": "scrap.tf",
+    "expiry": 1755931979,
+    "httpOnly": false,
+    "name": "_lr_geo_location",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "NP"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1779091780,
+    "httpOnly": false,
+    "name": "_cc_id",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "6dd32ae0f57b98efcc31cf8bb323b619"
+  },
+  {
+    "domain": "scrap.tf",
+    "expiry": 1755868829,
+    "httpOnly": false,
+    "name": "_lr_sampling_rate",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "100"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1787333855,
+    "httpOnly": true,
+    "name": "cf_clearance",
+    "path": "/",
+    "sameSite": "None",
+    "secure": true,
+    "value": "xcnSpMB1NUCrZQYSfFe3dj85MvZ8WxCoAqJIW4s3iSs-1755797861-1.2.1.1-jn42zenh1nsFrezhKx0aO3Xmz_X.UNzjmjt201BsixV6y6LgmF7XBPBSzcA5C5rbmLQg0D8dl_kQJYiyx1g3Qk0iCjclQ7Ul8XF6gVGqdS14UFvd4oKpS1hHf5E65mrZ5TN6wZ67ySB5BWEeE3ZsGDHRFnNe0ScOFPkVJNgld32Mqv9vuB5DiWPGtyCvEANqUQigI79MJqdM09z5TCJDCwzXQZR2T6xmayaiXVlQdVM"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1789385083,
+    "httpOnly": false,
+    "name": "_ga_FVWZ0RM4DH",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "GS2.1.s1754825083$o2$g0$t1754825083$j60$l0$h0"
+  },
+  {
+    "domain": "scrap.tf",
+    "expiry": 1755799540,
+    "httpOnly": false,
+    "name": "_lr_retry_request",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "true"
+  },
+  {
+    "domain": "scrap.tf",
+    "expiry": 1760202305,
+    "httpOnly": false,
+    "name": "nitro-uid_cst",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "zix7LPQsHA%3D%3D"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1786361975,
+    "httpOnly": false,
+    "name": "_au_1d",
+    "path": "/",
+    "sameSite": "None",
+    "secure": true,
+    "value": "AU1D-0100-001754673862-NFJ96OCG-7250"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1755850186,
+    "httpOnly": false,
+    "name": "panoramaId_expiry",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "1755850186069"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1788350506,
+    "httpOnly": false,
+    "name": "__gads",
+    "path": "/",
+    "sameSite": "None",
+    "secure": true,
+    "value": "ID=4cfb1c1a40e1563b:T=1754654506:RT=1754825799:S=ALNI_MYyRa5UHpsWXQEibRlSeudnaoBlGg"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1770206506,
+    "httpOnly": false,
+    "name": "__eoi",
+    "path": "/",
+    "sameSite": "None",
+    "secure": true,
+    "value": "ID=07a3cf65b4876a52:T=1754654506:RT=1754825799:S=AA-AfjaczELRZozJ9DBS0h3SVyu5"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1789514800,
+    "httpOnly": false,
+    "name": "cto_bundle",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "b-dOhV9YVUNsQzd4am1XTVlpdmFLV3M4MHlodldFbjRjJTJCVWU0ZXBaNnE1ZURLSXF5ZHJ1R1lwMGZMeVQ3YWVXZG1wbXRveXE0d2Fxd0dmdjZpM3hLR3BCJTJCeHpTcElpdHdrREtaa29hV0pwRDE0VkFsMW5KZlZSU1Y5akd3c2FqNlkxOTRMY29aZGk0UjByTXpGQ0dJdlZqcjR3JTNEJTNE"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1757280815,
+    "httpOnly": true,
+    "name": "scraptf",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": true,
+    "value": "qjnb2l7lhk5rkvgd25m01s1jjb"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1788350506,
+    "httpOnly": false,
+    "name": "__gpi",
+    "path": "/",
+    "sameSite": "None",
+    "secure": true,
+    "value": "UID=00001257aea1ad58:T=1754654506:RT=1754825799:S=ALNI_Mas0Gn9HSyPudkgMu74GvUPTNwvOQ"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1786209861,
+    "httpOnly": false,
+    "name": "ncmp",
+    "path": "/",
+    "sameSite": "None",
+    "secure": true,
+    "value": "CQV1GwAQV1GwADyvWAENB2FgAP_gAEPgACiQLbNR_G__bXlv-b736ftkeYxf9_hr7sQxBgbJs24FzLvW_JwW32E7NEzatqYKmRIAu3TBIQNtHJjURVChKIgVrzDsaEyUoTtKJ-BkiHMRY2JYCFxvm4tjeQCZ5vr_91d9mT-N7dr-3dzyy5hnv3a9_-S1WJidKYetHfv8bBKT-_IU9_x-_4v4_N7pE2-eS1v_tGvt639-4vv_dp_99_76ffz____73_e_X__f_______3f_________BbZqP43_7a8t_zfe_T9sjzGL_v8NfdiGIMDZNm3AuZd635OC2-wnZombVtTBUyJAF26YJCBto5MaiKoUJRECteYdjQmSlCdpRPwMkQ5iLGxLAQuN83FsbyATPN9f_urvsyfxvbtf27ueWXMM9-7Xv_yWqxMTpTD1o79_jYJSf35Cnv-P3_F_H5vdIm3zyWt_9o19vW_v3F9_7tP_vv_fT7-f____e_736__7_______-7_________4AAA.YAAAAAAAAAAA"
+  },
+  {
+    "domain": "scrap.tf",
+    "expiry": 1760202305,
+    "httpOnly": false,
+    "name": "nitro-uid",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "%7B%22TDID%22%3A%22f17bf3f6-92e8-4b1f-a770-cea2c4b40057%22%2C%22TDID_LOOKUP%22%3A%22FALSE%22%2C%22TDID_CREATED_AT%22%3A%222025-08-08T11%3A04%3A40%22%7D"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1790358100,
+    "httpOnly": false,
+    "name": "_ga_CRS9KN52XK",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "GS2.1.s1755788233$o20$g1$t1755798100$j48$l0$h0"
+  },
+  {
+    "domain": "scrap.tf",
+    "expiry": 1758387940,
+    "httpOnly": false,
+    "name": "_lr_env_src_ats",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "false"
+  },
+  {
+    "domain": "scrap.tf",
+    "expiry": 1755931979,
+    "httpOnly": false,
+    "name": "_lr_geo_location_state",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "P3"
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1786209861,
+    "httpOnly": false,
+    "name": "ncmp-cc",
+    "path": "/",
+    "sameSite": "None",
+    "secure": true,
+    "value": ""
+  },
+  {
+    "domain": ".scrap.tf",
+    "expiry": 1786187073,
+    "httpOnly": false,
+    "name": "ncmp.domain",
+    "path": "/",
+    "sameSite": "Lax",
+    "secure": false,
+    "value": "scrap.tf"
+  }
+]

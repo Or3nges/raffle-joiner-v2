@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""
+Scrap.TF Raffle Joiner v2 — headful/headless, cookie login, Cloudflare-aware.
+
+Successor of ../Raffle-joiner/raffle-joiner-selenium.py (original kept untouched
+as backup). Same job: open https://scrap.tf/raffles, find every raffle you
+haven't entered, open it and click "Enter Raffle" — but now:
+
+  * logs in with the `scraptf` cookie instead of relying on a local profile,
+  * passes the Cloudflare wall (headful auto-passes; headless needs a real
+    Chrome user-agent, which this script sets for you),
+  * solves the "verify you are human" captcha by clicking its checkbox,
+  * dismisses the cookie-consent banner that otherwise swallows clicks,
+  * verifies each entry (Leave button / server state) instead of guessing,
+  * restarts itself if the browser dies (long 24/7 runs),
+  * runs headful (default) or headless (--headless / HEADLESS=true).
+
+Usage
+-----
+  python raffle_bot.py                      # headful, loops forever
+  python raffle_bot.py --headless           # headless variant
+  python raffle_bot.py --max-cycles 1       # single pass (cron / CI style)
+  python raffle_bot.py --dry-run            # list unentered raffles, don't join
+  python raffle_bot.py --chrome-path /usr/bin/chromium
+
+Environment
+-----------
+  SCRAPTF_COOKIE      login cookie value (or put it in cookie.txt next to
+                      this script — gitignored, so it never lands in git)
+  RAFFLE_PROFILE_DIR  Chrome profile dir (default ~/.raffle-joiner-profile)
+  CHROME_PATH         Chrome/Chromium binary (default: auto-detect)
+  HEADLESS            "1"/"true" -> headless
+
+Cookie resolution order: --cookie flag > SCRAPTF_COOKIE env > cookie.txt.
+When the cookie expires the site drops you into a guest view ("Login to see
+more raffles!", no Enter buttons); the bot detects that (no .nav-username),
+warns "SCRAPTF_COOKIE looks EXPIRED" and skips joining instead of fumbling.
+"""
+
+import argparse
+import os
+import re
+import random
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import undetected_chromedriver as uc
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.common.exceptions import (
+    NoSuchElementException,
+    WebDriverException,
+)
+
+BASE_URL = "https://scrap.tf/raffles"
+COOKIE_FILE = Path(__file__).resolve().parent / "cookie.txt"
+RAFFLE_ID_RE = re.compile(r"/raffles/([A-Z0-9]+)")
+ENTRIES_RE = re.compile(r"Entries:\s*([\d,]+)\s*/\s*([\d,]+)")
+
+
+def resolve_cookie(cli_value: str | None) -> str:
+    """--cookie flag > SCRAPTF_COOKIE env > cookie.txt next to the script."""
+    if cli_value:
+        return cli_value.strip()
+    env = os.environ.get("SCRAPTF_COOKIE", "").strip()
+    if env:
+        return env
+    try:
+        if COOKIE_FILE.exists():
+            return COOKIE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    return ""
+
+
+def log(msg: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def detect_chrome_major() -> int | None:
+    """Best-effort major version of the installed Chrome/Chromium."""
+    candidates = []
+    if os.environ.get("CHROME_PATH"):
+        candidates.append(os.environ["CHROME_PATH"])
+    candidates += ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]
+    for name in candidates:
+        path = shutil.which(name)
+        if not path:
+            continue
+        try:
+            out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=15).stdout
+            if m := re.search(r"(\d+)\.\d", out):
+                return int(m.group(1))
+        except Exception:
+            pass
+    # Windows fallback paths
+    for pat in (
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+    ):
+        if os.path.exists(pat):
+            try:
+                out = subprocess.run([pat, "--version"], capture_output=True, text=True, timeout=15).stdout
+                if m := re.search(r"(\d+)\.\d", out):
+                    return int(m.group(1))
+            except Exception:
+                pass
+    return None
+
+
+def platform_ua(major: int | None) -> str:
+    """A realistic desktop UA — crucial in headless mode, where Chrome would
+    otherwise announce itself as 'HeadlessChrome' and Cloudflare never lets it
+    past the wall."""
+    major = major or 158
+    if sys.platform.startswith("win"):
+        plat = "Windows NT 10.0; Win64; x64"
+    elif sys.platform == "darwin":
+        plat = "Macintosh; Intel Mac OS X 10_15_7"
+    else:
+        machine = subprocess.run(["uname", "-m"], capture_output=True, text=True).stdout.strip() or "x86_64"
+        plat = f"X11; Linux {machine}"
+    return (
+        f"Mozilla/5.0 ({plat}) AppleWebKit/537.36 (KHTML, like Gecko) "
+        f"Chrome/{major}.0.0.0 Safari/537.36"
+    )
+
+
+class RaffleBot:
+    def __init__(self, args: argparse.Namespace):
+        self.args = args
+        self.cookie_value = resolve_cookie(args.cookie)
+        self.profile_dir = args.profile_dir or os.environ.get(
+            "RAFFLE_PROFILE_DIR", str(Path.home() / ".raffle-joiner-profile")
+        )
+        self.chrome_path = args.chrome_path or os.environ.get("CHROME_PATH")
+        self.headless = args.headless or os.environ.get("HEADLESS", "").lower() in ("1", "true", "yes")
+        self.chrome_major = detect_chrome_major()
+        self.driver = None
+        self.last_counter = None
+        self.entered_this_run = 0
+        self.stats = {}
+
+    # ---------------------------------------------------------------- driver
+
+    def _build_options(self):
+        options = uc.ChromeOptions()
+        options.add_argument(f"--user-data-dir={self.profile_dir}")
+        options.add_argument("--window-size=1920,1080")
+        options.add_argument("--disable-popup-blocking")
+        options.add_argument("--no-first-run")
+        options.add_argument("--no-service-autorun")
+        options.add_argument("--password-store=basic")
+        if self.headless:
+            options.add_argument("--headless=new")
+            options.add_argument(f"--user-agent={platform_ua(self.chrome_major)}")
+        else:
+            options.add_argument("--start-maximized")
+        # Docker / root containers:
+        if hasattr(os, "getuid") and os.getuid() == 0:
+            options.add_argument("--no-sandbox")
+            options.add_argument("--disable-dev-shm-usage")
+        return options
+
+    def _setup_driver(self):
+        log("--- Scrap.TF Raffle Bot v2 ---")
+        log(f"mode       : {'headless' if self.headless else 'headful (non-headless)'}")
+        log(f"profile    : {self.profile_dir}")
+        log(f"chrome     : {self.chrome_path or 'auto-detect'} (major {self.chrome_major or '?'})")
+        log("-" * 46)
+        kwargs = {}
+        if self.chrome_path:
+            kwargs["browser_executable_path"] = self.chrome_path
+        try:
+            return uc.Chrome(options=self._build_options(), version_main=self.chrome_major, **kwargs)
+        except WebDriverException as e:
+            # UC picked a driver for the wrong Chrome major — parse the real
+            # one out of the error and retry once.
+            if m := re.search(r"[Cc]urrent browser version is (\d+)", str(e)):
+                self.chrome_major = int(m.group(1))
+                log(f"driver mismatch, retrying with version_main={self.chrome_major}")
+                return uc.Chrome(options=self._build_options(), version_main=self.chrome_major, **kwargs)
+            raise
+
+    def _ensure_login(self):
+        """Inject the scraptf session cookie, then let Cloudflare settle."""
+        if not self.cookie_value:
+            log("WARNING: no scraptf cookie — set SCRAPTF_COOKIE env, "
+                "--cookie, or cookie.txt (guest view cannot enter raffles)")
+        try:
+            self.driver.get(BASE_URL)
+            time.sleep(2)
+            if self.cookie_value:
+                self.driver.add_cookie({
+                    "name": "scraptf",
+                    "value": self.cookie_value,
+                    "domain": ".scrap.tf",
+                    "path": "/",
+                    "secure": True,
+                    "httpOnly": True,
+                    "sameSite": "Lax",
+                })
+        except WebDriverException:
+            pass  # cookie injection best-effort; profile may already be logged in
+
+    # ------------------------------------------------------------ cloudflare
+
+    def _cf_frames(self):
+        try:
+            return [
+                f for f in self.driver.find_elements(By.CSS_SELECTOR, "iframe")
+                if "challenges.cloudflare" in (f.get_attribute("src") or "")
+                or "turnstile" in (f.get_attribute("src") or "")
+            ]
+        except WebDriverException:
+            return []
+
+    def _click_captcha(self) -> bool:
+        """Click the Turnstile checkbox. Almost always verifies instantly."""
+        frames = self._cf_frames()
+        if not frames:
+            return False
+        frame = frames[0]
+        try:
+            ActionChains(self.driver).move_to_element_with_offset(
+                frame, 35, max(10, frame.size["height"] // 2)
+            ).click().perform()
+            log("captcha: clicked the checkbox")
+            return True
+        except WebDriverException:
+            return False
+
+    def _wait_past_cloudflare(self, timeout: int = 60) -> bool:
+        """Wait out the 'Just a moment...' interstitial, clicking the captcha
+        checkbox whenever one shows up."""
+        deadline = time.time() + timeout
+        clicked = False
+        while time.time() < deadline:
+            try:
+                title = self.driver.title or ""
+            except WebDriverException:
+                return False
+            if "moment" not in title.lower():
+                return True
+            if not clicked and self._click_captcha():
+                clicked = True
+            time.sleep(2)
+        return "moment" not in (self.driver.title or "").lower()
+
+    # ---------------------------------------------------------------- helpers
+
+    @staticmethod
+    def _sleep(a: float, b: float) -> None:
+        time.sleep(random.uniform(a, b))
+
+    def _scroll(self, pixels: int) -> None:
+        self.driver.execute_script(f"window.scrollBy(0, {pixels});")
+
+    def _scroll_to_bottom(self) -> None:
+        """Load every raffle panel (lazy pagination) like the original bot."""
+        log("scrolling to bottom until 'That's all, no more!' ...")
+        while True:
+            last = self.driver.execute_script("return document.body.scrollHeight")
+            self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+            time.sleep(2.5)
+            new = self.driver.execute_script("return document.body.scrollHeight")
+            if new == last:
+                try:
+                    done = self.driver.find_element(
+                        By.XPATH,
+                        "//div[contains(@class, 'panel-body') and contains(@class, 'raffle-pagination-done')"
+                        " and contains(text(), \"That's all, no more!\")]",
+                    )
+                    if done.is_displayed():
+                        break
+                except NoSuchElementException:
+                    pass
+                break
+            log(f"page grew {last}px -> {new}px, loading more ...")
+
+    def _update_stats(self) -> None:
+        try:
+            heads = [h.text.strip() for h in
+                     self.driver.find_elements(By.CSS_SELECTOR, ".raffle-list-stat h1")]
+            if len(heads) >= 3:
+                self.stats = {"open": heads[0], "entered": heads[1], "won": heads[2]}
+            elif heads:
+                self.stats = {"open": heads[0]}
+        except WebDriverException:
+            pass
+        if self.stats:
+            line = " | ".join(f"{k}: {v}" for k, v in self.stats.items())
+            if line != self.last_counter:
+                self.last_counter = line
+                log(f"[Stats] {line}")
+
+    def _won_raffle_ids(self) -> set[str]:
+        won: set[str] = set()
+        try:
+            panels = self.driver.find_elements(
+                By.XPATH,
+                "//div[contains(@class,'panel-info') and .//div[contains(text(),'Raffles you won')]]"
+                "//a[starts-with(@href,'/raffles/')]",
+            )
+            for a in panels:
+                if m := RAFFLE_ID_RE.search(a.get_attribute("href") or ""):
+                    won.add(m.group(1))
+        except WebDriverException:
+            pass
+        return won
+
+    def _unentered_raffles(self, won_ids: set[str]) -> list[str]:
+        links = [
+            a.get_attribute("href")
+            for a in self.driver.find_elements(
+                By.CSS_SELECTOR,
+                '.panel-raffle:not(.raffle-entered) .raffle-name a[href^="/raffles/"]',
+            )
+            if a.is_displayed()
+        ]
+        out = []
+        for link in links:
+            if (m := RAFFLE_ID_RE.search(link)) and m.group(1) not in won_ids:
+                out.append(link)
+        return out
+
+    def _dismiss_consent_banner(self) -> None:
+        """The cookie banner (ncmp) sits on top of the Enter button and eats
+        clicks unless it is dismissed first."""
+        try:
+            for el in self.driver.find_elements(
+                By.CSS_SELECTOR, '[class*="ncmp"] button, [class*="ncmp"] a'
+            ):
+                if el.is_displayed():
+                    self.driver.execute_script("arguments[0].click();", el)
+                    log("consent banner dismissed")
+                    time.sleep(1)
+                    return
+        except WebDriverException:
+            pass
+
+    def _find_enter_button(self, wait: float = 15.0):
+        """The visible, enabled 'Enter Raffle' button (there is a hidden
+        duplicate with the same handler — never click that one)."""
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            try:
+                for b in self.driver.find_elements(By.CSS_SELECTOR, "button"):
+                    if "Enter Raffle" in (b.text or "") and b.is_enabled() and b.is_displayed():
+                        return b
+            except WebDriverException:
+                pass
+            time.sleep(1)
+        return None
+
+    def _entries_text(self):
+        try:
+            if m := ENTRIES_RE.search(self.driver.find_element(By.TAG_NAME, "body").text):
+                return f"{m.group(1)} / {m.group(2)}"
+        except WebDriverException:
+            pass
+        return "?"
+
+    # ----------------------------------------------------------- one raffle
+
+    def _process_raffle(self, link: str) -> bool:
+        raffle_id = (RAFFLE_ID_RE.search(link) or [None, link])[1]
+        self.driver.execute_script("window.open(arguments[0], '_blank');", link)
+        self.driver.switch_to.window(self.driver.window_handles[-1])
+        entered = False
+        try:
+            time.sleep(random.uniform(2.5, 4))
+            self._wait_past_cloudflare(30)
+
+            if self.driver.find_elements(By.ID, "raffle-leave"):
+                log(f"{raffle_id}: already entered")
+                return True
+
+            self._dismiss_consent_banner()
+            button = self._find_enter_button()
+            if not button:
+                log(f"{raffle_id}: no enabled 'Enter Raffle' button (maybe sold out?)")
+                return False
+
+            self._scroll(random.randint(100, 200))
+            self._sleep(0.8, 1.8)
+            log(f"{raffle_id}: entering (entries {self._entries_text()})")
+
+            # Human-like click first; if the page ignores it (an overlay can
+            # silently swallow ActionChains clicks), fall back to a direct
+            # JS click. Either way, wait for the Leave button and solve the
+            # captcha checkbox whenever Cloudflare shows one.
+            entered = False
+            for attempt in (1, 2):
+                if attempt == 2:
+                    log(f"{raffle_id}: first click had no effect — JS click fallback")
+                    button = self._find_enter_button(wait=5) or button
+                try:
+                    if attempt == 1:
+                        ActionChains(self.driver).move_to_element(button).pause(
+                            random.uniform(0.5, 1.2)
+                        ).click().perform()
+                    else:
+                        self.driver.execute_script("arguments[0].click();", button)
+                except WebDriverException:
+                    try:
+                        self.driver.execute_script("arguments[0].click();", button)
+                    except WebDriverException:
+                        pass
+                deadline = time.time() + 12
+                while time.time() < deadline:
+                    time.sleep(2)
+                    if self.driver.find_elements(By.ID, "raffle-leave"):
+                        entered = True
+                        break
+                    if "moment" in (self.driver.title or "").lower() or self._cf_frames():
+                        self._click_captcha()
+                if entered:
+                    break
+
+            if not entered:
+                # AJAX may have succeeded without the DOM updating — ask the
+                # server by reloading.
+                self.driver.refresh()
+                time.sleep(random.uniform(4, 6))
+                self._wait_past_cloudflare(20)
+                entered = bool(self.driver.find_elements(By.ID, "raffle-leave"))
+
+            if entered:
+                self.entered_this_run += 1
+                log(f"ENTERED {raffle_id} (entries now {self._entries_text()})")
+            else:
+                log(f"{raffle_id}: could not confirm entry")
+        except WebDriverException as e:
+            log(f"{raffle_id}: error ({type(e).__name__})")
+        finally:
+            try:
+                if len(self.driver.window_handles) > 1:
+                    self.driver.close()
+                self.driver.switch_to.window(self.driver.window_handles[0])
+            except WebDriverException:
+                pass
+            self._sleep(2, 5)
+        return entered
+
+    # ------------------------------------------------------------------ loop
+
+    def _logged_in(self) -> bool:
+        """The navbar shows .nav-username only for a valid session."""
+        try:
+            return bool(self.driver.find_elements(By.CSS_SELECTOR, ".nav-username"))
+        except WebDriverException:
+            return False
+
+    def _cycle(self) -> None:
+        self.driver.get(BASE_URL)
+        self._sleep(3, 5)
+        if not self._wait_past_cloudflare(60):
+            log("Cloudflare wall did not resolve — retrying next cycle")
+            return
+        if not self._logged_in():
+            log("SCRAPTF_COOKIE looks EXPIRED — guest view "
+                "(\"Login to see more raffles!\", no Enter buttons).")
+            log("Fix: paste a fresh scraptf cookie into the GitHub secret "
+                "SCRAPTF_COOKIE (and/or cookie.txt). Skipping joins.")
+            return
+        self._scroll_to_bottom()
+        self._update_stats()
+        won = self._won_raffle_ids()
+        links = self._unentered_raffles(won)
+        if self.args.limit:
+            links = links[: self.args.limit]
+        log(f"unentered raffles found: {len(links)}")
+
+        if self.args.dry_run:
+            for link in links[:20]:
+                log(f"  would enter: {link}")
+            return
+
+        for link in links:
+            self._process_raffle(link)
+
+        log(f"cycle complete — entered {self.entered_this_run} raffle(s) this run")
+
+    def run(self) -> None:
+        self.driver = self._setup_driver()
+        self._ensure_login()
+        cycle = 0
+        try:
+            while True:
+                cycle += 1
+                log(f"===== cycle {cycle} =====")
+                try:
+                    self._cycle()
+                except WebDriverException as e:
+                    # Browser died (crash, OOM, timeout): rebuild and continue.
+                    log(f"driver error ({type(e).__name__}) — restarting browser")
+                    try:
+                        self.driver.quit()
+                    except Exception:
+                        pass
+                    time.sleep(5)
+                    self.driver = self._setup_driver()
+                    self._ensure_login()
+                    continue
+
+                if self.args.max_cycles and cycle >= self.args.max_cycles:
+                    log(f"reached --max-cycles {self.args.max_cycles}, exiting")
+                    break
+
+                wait = random.uniform(self.args.min_wait, self.args.max_wait)
+                log(f"next scan in {wait:.0f}s ...")
+                time.sleep(wait)
+        except KeyboardInterrupt:
+            log("interrupted — bye")
+        finally:
+            try:
+                self.driver.quit()
+            except Exception:
+                pass
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Scrap.TF raffle joiner v2")
+    p.add_argument("--headless", action="store_true", help="run Chrome headless (new headless mode)")
+    p.add_argument("--headful", action="store_true", help="force headful (default)")
+    p.add_argument("--max-cycles", type=int, default=0, help="exit after N scan cycles (0 = loop forever)")
+    p.add_argument("--min-wait", type=float, default=45.0, help="min seconds between cycles")
+    p.add_argument("--max-wait", type=float, default=120.0, help="max seconds between cycles")
+    p.add_argument("--cookie", help="scraptf cookie value (default/env: SCRAPTF_COOKIE)")
+    p.add_argument("--profile-dir", help="Chrome profile dir (default/env: RAFFLE_PROFILE_DIR)")
+    p.add_argument("--chrome-path", help="Chrome/Chromium binary (default/env: CHROME_PATH)")
+    p.add_argument("--dry-run", action="store_true", help="list unentered raffles without joining")
+    p.add_argument("--limit", type=int, default=0, help="max raffles to enter per cycle (0 = all)")
+    args = p.parse_args()
+    if args.headful:
+        args.headless = False
+    RaffleBot(args).run()
+
+
+if __name__ == "__main__":
+    main()

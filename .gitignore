@@ -1,0 +1,4 @@
+cookie.txt
+__pycache__/
+*.log
+.raffle-joiner-profile/
