@@ -63,11 +63,17 @@ ENTRIES_RE = re.compile(r"Entries:\s*([\d,]+)\s*/\s*([\d,]+)")
 
 
 def resolve_cookie(cli_value: str | None) -> str:
-    """--cookie flag > SCRAPTF_COOKIE env > cookie.txt next to the script."""
+    """--cookie flag > SCRAPTF_COOKIE env > cookie.txt next to the script.
+
+    NB: an env value of '***' is treated as absent — the GitHub secrets
+    store kept holding a redaction artifact ('***') despite many updates,
+    so the committed cookie.txt (same value; public repo, low stakes) is
+    the reliable path on CI runners.
+    """
     if cli_value:
         return cli_value.strip()
     env = os.environ.get("SCRAPTF_COOKIE", "").strip()
-    if env:
+    if env and env != "***":
         return env
     try:
         if COOKIE_FILE.exists():

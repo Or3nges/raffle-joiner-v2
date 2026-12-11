@@ -1,4 +1,4 @@
-cookie.txt
 __pycache__/
 *.log
-.raffle-joiner-profile/
+.env.cookie
+.raffle-joiner-profile/.env.cookie
