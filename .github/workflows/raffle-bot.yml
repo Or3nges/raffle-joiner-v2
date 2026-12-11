@@ -73,9 +73,11 @@ jobs:
       - name: Run raffle bot (one pass, headful on Xvfb)
         env:
           SCRAPTF_COOKIE: "***"
+          TESTCOOKIE: "***"
         run: |
           set -o pipefail
           echo "env cookie: *** sha=$(printf '%s' "$SCRAPTF_COOKIE" | sha256sum | cut -c1-10)"
+          echo "env TESTCOOKIE: *** sha=$(printf '%s' "$TESTCOOKIE" | sha256sum | cut -c1-10)"
           python raffle_bot.py --max-cycles 1 2>&1 | tee raffle-bot.log
 
       - name: Upload run log
