@@ -43,8 +43,11 @@ jobs:
 
       - name: Start Xvfb (virtual display for the headful browser)
         run: |
-          sudo apt-get install -y xvfb >/dev/null 2>&1 || true
+          sudo apt-get install -y xvfb >/dev/null 2>&1 \
+            || { sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y xvfb >/dev/null 2>&1; }
           Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &
+          for i in $(seq 1 10); do pgrep -f "Xvfb :99" >/dev/null && break; sleep 1; done
+          pgrep -f "Xvfb :99" >/dev/null || { echo "Xvfb failed to start"; exit 1; }
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       - name: Optional noVNC stream (watch the browser live)

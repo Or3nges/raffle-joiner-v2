@@ -160,6 +160,10 @@ class RaffleBot:
             options.add_argument(f"--user-agent={platform_ua(self.chrome_major)}")
         else:
             options.add_argument("--start-maximized")
+        # Linux CI runners / containers:
+        if not sys.platform.startswith("win"):
+            options.add_argument("--disable-gpu")
+            options.add_argument("--disable-dev-shm-usage")
         # Docker / root containers:
         if hasattr(os, "getuid") and os.getuid() == 0:
             options.add_argument("--no-sandbox")
@@ -176,15 +180,24 @@ class RaffleBot:
         if self.chrome_path:
             kwargs["browser_executable_path"] = self.chrome_path
         try:
-            return uc.Chrome(options=self._build_options(), version_main=self.chrome_major, **kwargs)
+            driver = uc.Chrome(options=self._build_options(), version_main=self.chrome_major, **kwargs)
         except WebDriverException as e:
             # UC picked a driver for the wrong Chrome major — parse the real
             # one out of the error and retry once.
             if m := re.search(r"[Cc]urrent browser version is (\d+)", str(e)):
                 self.chrome_major = int(m.group(1))
                 log(f"driver mismatch, retrying with version_main={self.chrome_major}")
-                return uc.Chrome(options=self._build_options(), version_main=self.chrome_major, **kwargs)
-            raise
+                driver = uc.Chrome(options=self._build_options(), version_main=self.chrome_major, **kwargs)
+            else:
+                raise
+        # A Cloudflare interstitial can hold the page's load event open for
+        # ages — never let one get() block longer than this; the CF wait loop
+        # keeps polling the live page instead.
+        try:
+            driver.set_page_load_timeout(30)
+        except Exception:
+            pass
+        return driver
 
     def _ensure_login(self):
         """Inject the scraptf session cookie, then let Cloudflare settle."""
@@ -193,6 +206,11 @@ class RaffleBot:
                 "--cookie, or cookie.txt (guest view cannot enter raffles)")
         try:
             self.driver.get(BASE_URL)
+        except Exception as e:
+            # e.g. page-load timeout while Cloudflare churns — the page keeps
+            # loading in the background; the cycle's CF wait handles it.
+            log(f"first load slow ({type(e).__name__}) — continuing anyway")
+        try:
             time.sleep(2)
             if self.cookie_value:
                 self.driver.add_cookie({
@@ -204,7 +222,7 @@ class RaffleBot:
                     "httpOnly": True,
                     "sameSite": "Lax",
                 })
-        except WebDriverException:
+        except Exception:
             pass  # cookie injection best-effort; profile may already be logged in
 
     # ------------------------------------------------------------ cloudflare
@@ -457,7 +475,11 @@ class RaffleBot:
             return False
 
     def _cycle(self) -> None:
-        self.driver.get(BASE_URL)
+        try:
+            self.driver.get(BASE_URL)
+        except Exception as e:
+            log(f"list-page load timed out ({type(e).__name__}) — giving the "
+                "page a few more seconds, then checking anyway")
         self._sleep(3, 5)
         if not self._wait_past_cloudflare(60):
             log("Cloudflare wall did not resolve — retrying next cycle")
@@ -487,8 +509,20 @@ class RaffleBot:
         log(f"cycle complete — entered {self.entered_this_run} raffle(s) this run")
 
     def run(self) -> None:
-        self.driver = self._setup_driver()
-        self._ensure_login()
+        for attempt in (1, 2, 3):
+            try:
+                self.driver = self._setup_driver()
+                self._ensure_login()
+                break
+            except Exception as e:
+                log(f"browser start failed ({type(e).__name__}) — attempt {attempt}/3")
+                try:
+                    self.driver.quit()
+                except Exception:
+                    pass
+                if attempt == 3:
+                    raise
+                time.sleep(10)
         cycle = 0
         try:
             while True:
