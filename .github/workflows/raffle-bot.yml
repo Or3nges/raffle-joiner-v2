@@ -34,7 +34,7 @@ jobs:
       # — so "send the cookie via Discord" works with no PC anywhere.
       - name: Sync cookie from Discord (cloud hand-off — no PC needed)
         env:
-          DISCORD_TOKEN: "***"
+          DISCORD_TOKEN: "${{ secrets.DISCORD_TOKEN }}"
         run: |
           TOK="${DISCORD_TOKEN:-}"
           if [ -z "$TOK" ] || [ "$TOK" = "***" ]; then
@@ -130,7 +130,7 @@ jobs:
 
       - name: Run raffle bot (marathon loop, headful on Xvfb)
         env:
-          SCRAPTF_COOKIE: "***"
+          SCRAPTF_COOKIE: "${{ secrets.SCRAPTF_COOKIE }}"
         run: |
           set -o pipefail
           python raffle_bot.py --max-cycles 0 2>&1 | tee raffle-bot.log
@@ -147,8 +147,8 @@ jobs:
       - name: Post run output to Discord
         if: always()
         env:
-          DISCORD_WEBHOOK: "***"
-          DISCORD_TOKEN: "***"
+          DISCORD_WEBHOOK: "${{ secrets.DISCORD_WEBHOOK }}"
+          DISCORD_TOKEN: "${{ secrets.DISCORD_TOKEN }}"
         run: |
           URL="${DISCORD_WEBHOOK:-}"
           if [ -z "$URL" ] || [ "$URL" = "***" ]; then
