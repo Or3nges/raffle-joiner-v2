@@ -197,7 +197,8 @@ jobs:
           url, tok, msg = sys.argv[1], sys.argv[2], sys.argv[3]
           if url:
               req = urllib.request.Request(url, data=json.dumps({"content": msg}).encode(),
-                                           headers={"Content-Type": "application/json"})
+                                           headers={"Content-Type": "application/json",
+                                                    "User-Agent": "raffle-joiner-v2"})
           else:
               req = urllib.request.Request(
                   "https://discord.com/api/v10/channels/1581140230256201809/messages",
