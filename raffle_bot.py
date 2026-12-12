@@ -639,8 +639,9 @@ class RaffleBot:
                 self._sleep(3, 5)
                 self._wait_past_cloudflare(60)
             else:
-                log("Fix: paste a fresh scraptf cookie into cookie.txt (repo "
-                    "root) or the SCRAPTF_COOKIE secret. Skipping joins.")
+                log("Fix: paste a fresh scraptf cookie into #raffle-bot on "
+                    "Discord (the sync step picks it up) or set the "
+                    "SCRAPTF_COOKIE secret. Skipping joins.")
                 return
         self._scroll_to_bottom()
         self._update_stats()

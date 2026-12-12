@@ -102,7 +102,9 @@ Discord bot token, and the webhook URL all live in GitHub Actions secrets
 The cookie itself is one scrap.tf session token: no email, no payments,
 ~30-day life, replaced whenever you log in again.
 
-**When it expires (~monthly):** scrap.tf drops you into a guest view
+**When it expires:** the bot's per-cycle hits keep scrap.tf's session sliding,
+so this is rare — it takes long idle or the ~30-day server-side cap. When it
+does, scrap.tf drops you into a guest view
 ("Login to see more raffles!", no Enter buttons). The bot detects this
 (missing `.nav-username`), re-injects once, then logs `SCRAPTF_COOKIE looks
 EXPIRED` and skips joining instead of fumbling through raffles. Fix — paste a
@@ -111,11 +113,15 @@ from Discord" step reads it, writes `cookie.txt`, and persists it to the
 secret. (Or: DevTools → Application → Cookies → copy `scraptf` → `gh secret
 set SCRAPTF_COOKIE`.) The next run picks it up automatically.
 
-**Self-heal (implemented):** `scrap.tf/login` is a Steam OpenID form — with
-`steam.txt` (username + password) present, the bot re-authenticates itself and
-harvests a fresh cookie on any host; the "Persist refreshed cookie" step writes
-it back to the `SCRAPTF_COOKIE` secret. After the first Steam login, the
-remembered session in the cached profile does the work.
+**Self-heal (implemented — dormant on GitHub):** `scrap.tf/login` is Steam
+OpenID — if the browser profile holds a *remembered* Steam session, the bot
+re-authenticates with no password and no 2FA prompt, then harvests a fresh
+cookie into the `SCRAPTF_COOKIE` secret; `steam.txt` (username+password) is an
+optional first-login seed. **But the runner logs in by injecting the cookie,
+which bypasses Steam OpenID — so no remembered session ever exists in its
+profile and self-heal stays dormant there.** On GitHub the cookie rides on
+sliding renewal + the Discord handoff; self-heal only matters on a persistent
+host (Oracle VM) that did a real Steam login once.
 
 ## Discord run reports
 
