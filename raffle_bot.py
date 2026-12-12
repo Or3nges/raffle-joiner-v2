@@ -379,15 +379,18 @@ class RaffleBot:
         except WebDriverException:
             pass
 
-    def _find_enter_button(self, wait: float = 15.0):
-        """The visible, enabled 'Enter Raffle' button (there is a hidden
-        duplicate with the same handler — never click that one)."""
+    def _find_enter_button(self, wait: float = 8.0, allow_disabled: bool = False):
+        """The visible 'Enter Raffle' button (there is a hidden duplicate with
+        the same handler — never click that one). Some raffles render it
+        disabled even though the onclick handler still enters the raffle, so
+        callers may retry with allow_disabled=True and re-enable it first."""
         deadline = time.time() + wait
         while time.time() < deadline:
             try:
                 for b in self.driver.find_elements(By.CSS_SELECTOR, "button"):
-                    if "Enter Raffle" in (b.text or "") and b.is_enabled() and b.is_displayed():
-                        return b
+                    if "Enter Raffle" in (b.text or "") and b.is_displayed():
+                        if b.is_enabled() or allow_disabled:
+                            return b
             except WebDriverException:
                 pass
             time.sleep(1)
@@ -405,11 +408,17 @@ class RaffleBot:
 
     def _process_raffle(self, link: str) -> bool:
         raffle_id = (RAFFLE_ID_RE.search(link) or [None, link])[1]
-        self.driver.execute_script("window.open(arguments[0], '_blank');", link)
-        self.driver.switch_to.window(self.driver.window_handles[-1])
+        # Same-tab navigation keeps the Cloudflare clearance earned by the
+        # first challenge — a fresh tab re-challenges every time (~30 s wasted
+        # per raffle on CI). The unentered list is already in memory, so the
+        # list page is never needed again.
+        try:
+            self.driver.get(link)
+        except Exception as e:
+            log(f"{raffle_id}: load timed out ({type(e).__name__}) — continuing anyway")
         entered = False
         try:
-            time.sleep(random.uniform(2.5, 4))
+            time.sleep(random.uniform(1.5, 2.5))
             self._wait_past_cloudflare(30)
 
             if self.driver.find_elements(By.ID, "raffle-leave"):
@@ -418,8 +427,18 @@ class RaffleBot:
 
             self._dismiss_consent_banner()
             button = self._find_enter_button()
+            if button is None:
+                # Some raffles render Enter disabled even though the onclick
+                # handler still enters the raffle — re-enable it, then click.
+                button = self._find_enter_button(wait=3, allow_disabled=True)
+                if button is not None:
+                    try:
+                        self.driver.execute_script("arguments[0].disabled = false;", button)
+                        log(f"{raffle_id}: Enter button was disabled — enabled it manually")
+                    except WebDriverException:
+                        pass
             if not button:
-                log(f"{raffle_id}: no enabled 'Enter Raffle' button (maybe sold out?)")
+                log(f"{raffle_id}: no 'Enter Raffle' button at all (sold out / ended?)")
                 return False
 
             self._scroll(random.randint(100, 200))
@@ -474,12 +493,6 @@ class RaffleBot:
         except WebDriverException as e:
             log(f"{raffle_id}: error ({type(e).__name__})")
         finally:
-            try:
-                if len(self.driver.window_handles) > 1:
-                    self.driver.close()
-                self.driver.switch_to.window(self.driver.window_handles[0])
-            except WebDriverException:
-                pass
             self._sleep(2, 5)
         return entered
 
