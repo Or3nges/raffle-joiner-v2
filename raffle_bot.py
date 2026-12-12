@@ -158,6 +158,8 @@ class RaffleBot:
         self.entered_this_run = 0
         self.won_this_run = 0
         self.known_won = None  # baseline won-id set; None until the first cycle
+        self.cf_stuck = 0      # consecutive cycles walled by Cloudflare
+        self.cf_restarts = 0   # hard browser restarts due to the stuck wall
         self.stats = {}
 
     # ---------------------------------------------------------------- driver
@@ -314,6 +316,27 @@ class RaffleBot:
                 continue
             time.sleep(2)
         return "moment" not in (self.driver.title or "").lower()
+
+    def _hard_restart_browser(self) -> None:
+        """CF wall stuck for several cycles: Cloudflare can park a session on a
+        challenge with no clickable checkbox that never resolves on its own.
+        A fresh browser process clears it (observed repeatedly); if even that
+        fails, wipe the Chrome profile for a truly clean slate."""
+        self.cf_stuck = 0
+        self.cf_restarts += 1
+        wipe = self.cf_restarts >= 2
+        if wipe:
+            log("still walled after a fresh browser — wiping the Chrome profile")
+            shutil.rmtree(self.profile_dir, ignore_errors=True)
+        log(f"hard-restarting browser (restart #{self.cf_restarts}"
+            f"{' + profile wipe' if wipe else ''}) ...")
+        try:
+            self.driver.quit()
+        except Exception:
+            pass
+        time.sleep(5)
+        self.driver = self._setup_driver()
+        self._ensure_login()
 
     # ---------------------------------------------------------------- helpers
 
@@ -633,8 +656,13 @@ class RaffleBot:
                 "page a few more seconds, then checking anyway")
         self._sleep(3, 5)
         if not self._wait_past_cloudflare(120):
-            log("Cloudflare wall did not resolve — retrying next cycle")
+            self.cf_stuck += 1
+            log(f"Cloudflare wall did not resolve (stuck {self.cf_stuck} "
+                f"cycle(s)) — retrying next cycle")
+            if self.cf_stuck >= 3:
+                self._hard_restart_browser()
             return
+        self.cf_stuck = 0
         if not self._logged_in():
             # One repair attempt: a slow Cloudflare load can leave the first
             # injection unapplied — re-inject and reload before giving up.
