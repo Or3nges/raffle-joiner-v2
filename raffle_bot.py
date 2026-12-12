@@ -58,6 +58,7 @@ from selenium.common.exceptions import (
 
 BASE_URL = "https://scrap.tf/raffles"
 COOKIE_FILE = Path(__file__).resolve().parent / "cookie.txt"
+STEAM_FILE = Path(__file__).resolve().parent / "steam.txt"
 RAFFLE_ID_RE = re.compile(r"/raffles/([A-Z0-9]+)")
 ENTRIES_RE = re.compile(r"Entries:\s*([\d,]+)\s*/\s*([\d,]+)")
 
@@ -525,6 +526,81 @@ class RaffleBot:
         except WebDriverException:
             return False
 
+    def _steam_creds(self):
+        """(username, password) from steam.txt (one per line), or None."""
+        try:
+            if STEAM_FILE.exists():
+                lines = [ln.strip() for ln in
+                         STEAM_FILE.read_text(encoding="utf-8").splitlines()
+                         if ln.strip()]
+                if len(lines) >= 2:
+                    return lines[0], lines[1]
+        except OSError:
+            pass
+        return None
+
+    def _fill_steam_login(self, user: str, password: str) -> bool:
+        """Fill Steam's sign-in form if it is showing (first login only)."""
+        try:
+            u = self.driver.find_elements(
+                By.CSS_SELECTOR, 'input[name="username"], #input_username')
+            p = self.driver.find_elements(
+                By.CSS_SELECTOR, 'input[name="password"], #input_password')
+            if not u or not p:
+                return False
+            u[0].clear()
+            u[0].send_keys(user)
+            p[0].clear()
+            p[0].send_keys(password)
+            btn = self.driver.find_elements(
+                By.CSS_SELECTOR,
+                'input[type="submit"], button[type="submit"], .btnDarkGreen')
+            if btn:
+                btn[0].click()
+            log("steam relogin: submitted the Steam sign-in form")
+            return True
+        except WebDriverException:
+            return False
+
+    def _steam_relogin(self) -> bool:
+        """Self-heal an expired cookie. scrap.tf/login is Steam OpenID: if the
+        browser profile still holds a remembered Steam session, the redirect
+        chain lands back logged in and we harvest the fresh scraptf cookie into
+        cookie.txt. steam.txt (username + password, one per line) is used only
+        for the very first login — after that the remembered session does the
+        work. True when logged in again."""
+        try:
+            self.driver.get("https://scrap.tf/login")
+            self._wait_past_cloudflare(30)
+            creds = self._steam_creds()
+            submitted = False
+            for _ in range(15):  # ~37 s for the OpenID redirect chain
+                time.sleep(2.5)
+                if self._logged_in():
+                    break
+                if creds and not submitted and self._fill_steam_login(*creds):
+                    submitted = True
+            if not self._logged_in():
+                if submitted:
+                    log("steam relogin: still logged out after sign-in — "
+                        "Steam Guard may want a code we don't have")
+                return False
+            for c in self.driver.get_cookies():
+                if (c.get("name") == "scraptf"
+                        and c.get("value") != self.cookie_value):
+                    self.cookie_value = c["value"]
+                    try:
+                        COOKIE_FILE.write_text(self.cookie_value + "\n",
+                                               encoding="utf-8")
+                    except OSError:
+                        pass
+                    log(f"steam relogin: harvested fresh cookie -> cookie.txt "
+                        f"({self.cookie_value[:8]}...)")
+            return True
+        except Exception as e:
+            log(f"steam relogin failed ({type(e).__name__}: {e})")
+            return False
+
     def _cycle(self) -> None:
         try:
             self.driver.get(BASE_URL)
@@ -550,9 +626,19 @@ class RaffleBot:
         if not self._logged_in():
             log("SCRAPTF_COOKIE looks EXPIRED — guest view "
                 "(\"Login to see more raffles!\", no Enter buttons).")
-            log("Fix: paste a fresh scraptf cookie into the GitHub secret "
-                "SCRAPTF_COOKIE (and/or cookie.txt). Skipping joins.")
-            return
+            if self._steam_relogin():
+                log("self-heal: Steam relogin succeeded — fresh cookie in "
+                    "cookie.txt; reloading raffles and continuing joins")
+                try:
+                    self.driver.get(BASE_URL)
+                except Exception:
+                    pass
+                self._sleep(3, 5)
+                self._wait_past_cloudflare(60)
+            else:
+                log("Fix: paste a fresh scraptf cookie into cookie.txt (repo "
+                    "root) or the SCRAPTF_COOKIE secret. Skipping joins.")
+                return
         self._scroll_to_bottom()
         self._update_stats()
         won = self._won_raffle_ids()

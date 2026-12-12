@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # the steam self-heal step commits a refreshed cookie.txt
 
 concurrency:
   group: raffle-bot
@@ -141,3 +141,16 @@ jobs:
           except Exception as e:
               print("discord post failed:", type(e).__name__, e)
           PY
+
+      - name: Commit refreshed cookie (steam self-heal)
+        if: always()
+        run: |
+          if [ -f cookie.txt ] && ! git diff --quiet -- cookie.txt 2>/dev/null; then
+            git config user.name "raffle-bot"
+            git config user.email "raffle-bot@users.noreply.github.com"
+            git add cookie.txt
+            git commit -q -m "cookie: refreshed by steam self-heal (run ${GITHUB_RUN_ID})"
+            GIT_TERMINAL_PROMPT=0 git push -q origin main || echo "cookie push failed (retries next run)"
+          else
+            echo "cookie.txt unchanged — nothing to commit"
+          fi
