@@ -99,6 +99,9 @@ jobs:
           if [ -z "$URL" ] || [ "$URL" = "***" ]; then
             [ -f discord.txt ] && URL="$(tr -d '\r\n' < discord.txt)"
           fi
+          if [ -z "$URL" ] || [ "$URL" = "***" ]; then
+            URL="$(curl -sf "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/discord.txt" 2>/dev/null | tr -d '\r\n' || true)"
+          fi
           if [ -z "$URL" ]; then
             echo "no Discord webhook configured — skipping post"
             exit 0
