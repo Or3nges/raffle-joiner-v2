@@ -1,11 +1,11 @@
 name: Raffle bot
 
 # Headful (non-headless) Chromium on GitHub's free runners via Xvfb.
-#  - Marathon model: each run loops for ~5h50m (scans + joins every 45-120 s);
-#    the workflow_run trigger makes every finished/cancelled run start the
-#    next one, so the bot is 24/7 on GitHub's servers — no PC involved.
-#  - schedule:      off-peak hourly, a refresh/insurance trigger
-#  - workflow_dispatch: run on demand from the Actions tab
+#  - Marathon model: each run loops ~5h50m (scans + joins every 45-120 s), so
+#    even a cold/late cron trigger leaves the bot joining for hours.
+#  - schedule:      off-peak hourly — each cron run cancels & refreshes the
+#                   marathon (cancel-in-progress), so there is always one live run.
+#  - workflow_dispatch: run on demand from the Actions tab.
 #  - while a run is live, the "noVNC stream" step prints a URL you can open
 #    in any browser to WATCH the real Chrome window work.
 
@@ -14,9 +14,6 @@ on:
     # Off-peak minutes: GitHub's cron is flakiest at :00/:30 on new/quiet repos.
     - cron: "7,37 * * * *"
   workflow_dispatch:
-  workflow_run:
-    workflows: ["Raffle bot"]
-    types: [completed]
 
 permissions:
   contents: read
