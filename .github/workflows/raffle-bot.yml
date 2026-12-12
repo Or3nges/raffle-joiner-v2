@@ -211,15 +211,25 @@ jobs:
               print("discord post failed:", type(e).__name__, e)
           PY
 
-      - name: Commit refreshed cookie (steam self-heal)
+      - name: Persist refreshed cookie (Discord sync / steam self-heal)
         if: always()
+        env:
+          GH_REPO: "${{ github.repository }}"
         run: |
-          if [ -f cookie.txt ] && ! git diff --quiet -- cookie.txt 2>/dev/null; then
-            git config user.name "raffle-bot"
-            git config user.email "raffle-bot@users.noreply.github.com"
-            git add cookie.txt
-            git commit -q -m "cookie: refreshed (Discord sync / steam self-heal, run ${GITHUB_RUN_ID})"
-            GIT_TERMINAL_PROMPT=0 git push -q origin main || echo "cookie push failed (retries next run)"
+          if [ -f cookie.txt ] && [ -s cookie.txt ]; then
+            VAL="$(head -n 1 cookie.txt)"
+            if [ -n "$VAL" ]; then
+              if printf '%s' "$VAL" | gh secret set SCRAPTF_COOKIE 2>/dev/null; then
+                echo "cookie secret updated (stays out of the public repo)"
+              else
+                echo "gh secret set failed - committing cookie.txt as fallback"
+                git config user.name "raffle-bot"
+                git config user.email "raffle-bot@users.noreply.github.com"
+                git add -f cookie.txt
+                git commit -q -m "cookie: refreshed (run ${GITHUB_RUN_ID})" || true
+                GIT_TERMINAL_PROMPT=0 git push -q origin main || echo "push failed (retries next run)"
+              fi
+            fi
           else
-            echo "cookie.txt unchanged — nothing to commit"
+            echo "no cookie.txt - nothing to persist"
           fi

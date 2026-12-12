@@ -2,3 +2,9 @@ __pycache__/
 *.log
 .env.cookie
 .raffle-joiner-profile/.env.cookie
+# secrets — kept out of the public repo, live in GitHub Actions secrets instead
+cookie.txt
+cookies.json
+discord.txt
+discord_token.txt
+steam.txt

@@ -64,23 +64,26 @@ ENTRIES_RE = re.compile(r"Entries:\s*([\d,]+)\s*/\s*([\d,]+)")
 
 
 def resolve_cookie(cli_value: str | None) -> str:
-    """--cookie flag > SCRAPTF_COOKIE env > cookie.txt next to the script.
+    """--cookie flag > cookie.txt next to the script > SCRAPTF_COOKIE env.
 
-    NB: an env value of '***' is treated as absent — the GitHub secrets
-    store kept holding a redaction artifact ('***') despite many updates,
-    so the committed cookie.txt (same value; public repo, low stakes) is
-    the reliable path on CI runners.
+    cookie.txt is the freshest source: the Discord-sync step and the steam
+    self-heal both rewrite it during a run, and it is git-ignored so the
+    public repo never exposes it. The SCRAPTF_COOKIE secret seeds / backs
+    up runners that check out without a cookie.txt. A '***' env value is
+    treated as absent (historic secrets-store redaction artifact).
     """
     if cli_value:
         return cli_value.strip()
+    try:
+        if COOKIE_FILE.exists():
+            v = COOKIE_FILE.read_text(encoding="utf-8").strip()
+            if v:
+                return v
+    except OSError:
+        pass
     env = os.environ.get("SCRAPTF_COOKIE", "").strip()
     if env and env != "***":
         return env
-    try:
-        if COOKIE_FILE.exists():
-            return COOKIE_FILE.read_text(encoding="utf-8").strip()
-    except OSError:
-        pass
     return ""
 
 
