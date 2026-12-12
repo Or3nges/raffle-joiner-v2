@@ -272,9 +272,15 @@ class RaffleBot:
 
     def _wait_past_cloudflare(self, timeout: int = 60) -> bool:
         """Wait out the 'Just a moment...' interstitial, clicking the captcha
-        checkbox whenever one shows up."""
+        checkbox whenever one shows up. If the wall persists past half the
+        timeout, drop the stale cf_clearance and refresh once: after hours on
+        one session Cloudflare can park the browser on a challenge with no
+        clickable checkbox that never resolves on its own (seen 2026-12-12 —
+        3 h of wall, cleared instantly by the next fresh session)."""
         deadline = time.time() + timeout
         clicked = False
+        refreshed = False
+        refresh_at = time.time() + timeout * 0.5
         while time.time() < deadline:
             try:
                 title = self.driver.title or ""
@@ -284,6 +290,20 @@ class RaffleBot:
                 return True
             if not clicked and self._click_captcha():
                 clicked = True
+            if not refreshed and time.time() >= refresh_at:
+                log("cloudflare wall persists — dropping cf_clearance + refresh")
+                try:
+                    self.driver.delete_cookie("cf_clearance")
+                except WebDriverException:
+                    pass
+                try:
+                    self.driver.refresh()
+                except WebDriverException:
+                    pass
+                refreshed = True
+                clicked = False
+                time.sleep(3)
+                continue
             time.sleep(2)
         return "moment" not in (self.driver.title or "").lower()
 
@@ -512,7 +532,7 @@ class RaffleBot:
             log(f"list-page load timed out ({type(e).__name__}) — giving the "
                 "page a few more seconds, then checking anyway")
         self._sleep(3, 5)
-        if not self._wait_past_cloudflare(60):
+        if not self._wait_past_cloudflare(120):
             log("Cloudflare wall did not resolve — retrying next cycle")
             return
         if not self._logged_in():
