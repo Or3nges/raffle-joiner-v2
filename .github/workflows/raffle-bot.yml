@@ -1,7 +1,10 @@
 name: Raffle bot
 
 # Headful (non-headless) Chromium on GitHub's free runners via Xvfb.
-#  - schedule:      every 30 minutes (GitHub cron can be a few min late — fine for raffles)
+#  - Marathon model: each run loops for ~5h50m (scans + joins every 45-120 s);
+#    the workflow_run trigger makes every finished/cancelled run start the
+#    next one, so the bot is 24/7 on GitHub's servers — no PC involved.
+#  - schedule:      off-peak hourly, a refresh/insurance trigger
 #  - workflow_dispatch: run on demand from the Actions tab
 #  - while a run is live, the "noVNC stream" step prints a URL you can open
 #    in any browser to WATCH the real Chrome window work.
@@ -11,18 +14,21 @@ on:
     # Off-peak minutes: GitHub's cron is flakiest at :00/:30 on new/quiet repos.
     - cron: "7,37 * * * *"
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Raffle bot"]
+    types: [completed]
 
 permissions:
   contents: read
 
 concurrency:
   group: raffle-bot
-  cancel-in-progress: false
+  cancel-in-progress: true   # a fresh trigger takes over from a running marathon
 
 jobs:
   raffle:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 350   # ~5h50m marathon; GitHub caps jobs at 6h
     steps:
       - uses: actions/checkout@v4
 
@@ -71,12 +77,12 @@ jobs:
             echo "noVNC stream unavailable this run (bot still runs headful on Xvfb)"
           fi
 
-      - name: Run raffle bot (one pass, headful on Xvfb)
+      - name: Run raffle bot (marathon loop, headful on Xvfb)
         env:
           SCRAPTF_COOKIE: "***"
         run: |
           set -o pipefail
-          python raffle_bot.py --max-cycles 1 2>&1 | tee raffle-bot.log
+          python raffle_bot.py --max-cycles 0 2>&1 | tee raffle-bot.log
 
       - name: Upload run log
         if: always()
