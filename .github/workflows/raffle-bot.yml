@@ -8,7 +8,8 @@ name: Raffle bot
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    # Off-peak minutes: GitHub's cron is flakiest at :00/:30 on new/quiet repos.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
