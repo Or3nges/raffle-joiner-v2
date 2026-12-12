@@ -126,7 +126,7 @@ jobs:
           Joined this run: $JOINS"
           if [ -n "$EXPIRED" ]; then
             MSG="$MSG
-          ⚠️ cookie looks EXPIRED — refresh cookie.txt"
+          ⚠️ cookie looks EXPIRED — paste a fresh scraptf cookie (reply here or in the Hermes chat) and it gets committed"
           fi
           MSG="$MSG
           Run: $RUN_URL"
