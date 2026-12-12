@@ -46,10 +46,10 @@ Needs Python 3.10+, Google Chrome (or Chromium) and internet.
   watchdog on your PC cover the gaps; manual = Actions tab → "Run workflow".
 - While a run is live, the *noVNC stream* step prints a URL — open it in any
   browser to **watch the real Chrome window** work.
-- Cookie: committed `cookie.txt` is the source of truth (the Actions secret
-  `SCRAPTF_COOKIE` overrides it when set to a real value — the secret store
-  once held a literal `***` redaction artifact, and the bot ignores that).
-  Run logs are kept as artifacts; the ~150-raffle backlog took ~36 min.
+- Cookie: the `SCRAPTF_COOKIE` Actions secret seeds it; `cookie.txt` (next to
+  the script, **git-ignored**) is the freshest source — the Discord-sync step
+  and the steam self-heal rewrite it mid-run, and it never enters the public
+  repo. Run logs are kept as artifacts; the ~150-raffle backlog took ~36 min.
 - **Every run reports to Discord** — see "Discord run reports" below.
 
 ### Option 2 — Oracle Cloud "Always Free" VM (best for 24/7 headful) · `deploy/oracle-setup.sh`
@@ -79,7 +79,7 @@ the headful browser.
 
 | Env var | Flag | Default | Meaning |
 |---|---|---|---|
-| `SCRAPTF_COOKIE` | `--cookie` | `cookie.txt` next to the script (committed) | `scraptf` login cookie value — an env value of `***` counts as absent |
+| `SCRAPTF_COOKIE` | `--cookie` | `cookie.txt` next to the script (git-ignored) | `scraptf` login cookie value — cookie.txt wins when present; a `***` env counts as absent |
 | `RAFFLE_PROFILE_DIR` | `--profile-dir` | `~/.raffle-joiner-profile` | Chrome profile (caches `cf_clearance` between runs) |
 | `CHROME_PATH` | `--chrome-path` | auto-detect | Chrome/Chromium binary |
 | `HEADLESS` | `--headless` | off | headless mode |
@@ -90,31 +90,32 @@ the headful browser.
 
 ## The cookie: expiry & secrecy
 
-**Where it lives:** `cookie.txt` next to the script — **committed to this
-public repo**. It used to be secret-only (the `SCRAPTF_COOKIE` Actions
-secret), but the secret store held a literal `***` redaction artifact through
-~10 verified writes, so the bot now treats an env value of `***` as "absent"
-and falls back to the file; the secret still wins when it holds a real value.
+**Where it lives:** the `scraptf` value is seeded by the `SCRAPTF_COOKIE`
+Actions **secret** and written to `cookie.txt` next to the script — **both are
+git-ignored**, so this public repo exposes only code. `resolve_cookie` prefers
+`cookie.txt` when it exists (it's the freshest copy: the Discord-sync step and
+the steam self-heal rewrite it during a run) and falls back to the secret.
 
-**What leaks if the public repo is read:** one scrap.tf session token for one
-game account — no email, no payments, ~30-day life, replaced whenever you log
-in again, and scrap.tf rotates the value server-side anyway (several valid
-values have been observed). Low stakes.
+**What leaks if the public repo is read:** nothing sensitive — the cookie, the
+Discord bot token, and the webhook URL all live in GitHub Actions secrets
+(`SCRAPTF_COOKIE`, `DISCORD_TOKEN`, `DISCORD_WEBHOOK`), invisible to visitors.
+The cookie itself is one scrap.tf session token: no email, no payments,
+~30-day life, replaced whenever you log in again.
 
 **When it expires (~monthly):** scrap.tf drops you into a guest view
 ("Login to see more raffles!", no Enter buttons). The bot detects this
 (missing `.nav-username`), re-injects once, then logs `SCRAPTF_COOKIE looks
-EXPIRED` and skips joining instead of fumbling through raffles. Fix — no
-code changes:
+EXPIRED` and skips joining instead of fumbling through raffles. Fix — paste a
+fresh `scraptf` value into **`#raffle-bot`** on Discord; the run's "Sync cookie
+from Discord" step reads it, writes `cookie.txt`, and persists it to the
+secret. (Or: DevTools → Application → Cookies → copy `scraptf` → `gh secret
+set SCRAPTF_COOKIE`.) The next run picks it up automatically.
 
-1. Log in to scrap.tf → DevTools → Application → Cookies → copy `scraptf`.
-2. Paste it into `cookie.txt` (and optionally update the `SCRAPTF_COOKIE`
-   secret: `gh secret set SCRAPTF_COOKIE --body <value>`).
-3. The next run picks it up automatically.
-
-**Self-heal option (not implemented):** `scrap.tf/login` is a Steam OpenID
-form — with Steam credentials in a secret the bot could re-authenticate and
-refresh the cookie by itself on any host.
+**Self-heal (implemented):** `scrap.tf/login` is a Steam OpenID form — with
+`steam.txt` (username + password) present, the bot re-authenticates itself and
+harvests a fresh cookie on any host; the "Persist refreshed cookie" step writes
+it back to the `SCRAPTF_COOKIE` secret. After the first Steam login, the
+remembered session in the cached profile does the work.
 
 ## Discord run reports
 
@@ -122,22 +123,25 @@ Every finished (or cancelled/timed-out) run posts to **`#raffle-bot`**:
 `Entered: x/x open raffles`, lifetime entries, raffles won, the joins from
 that run, and the run URL — plus a ⚠️ line when the cookie looks expired.
 
-**One-time setup (the bot's Discord role lacks the permissions):**
-1. Create the channel (done: `#raffle-bot`).
-2. Channel ⚙️ → Integrations → Webhooks → **New Webhook** → copy the URL.
-3. Commit it as `discord.txt` in the repo root (or set the `DISCORD_WEBHOOK`
-   secret — a `***` value counts as absent, same as the cookie).
+**One-time setup (done):**
+1. Channel `#raffle-bot` created.
+2. A webhook (Channel ⚙️ → Integrations → Webhooks) → its URL is the
+   `DISCORD_WEBHOOK` **secret** (a git-ignored `discord.txt` is a fallback).
+3. A Discord **bot** ("raffle", client `1581296474732625954`) whose token is
+   the `DISCORD_TOKEN` **secret** — the bot *reads* `#raffle-bot` for the
+   cookie hand-off. **It must be invited to the server** (OAuth2 → permissions:
+   View Channel, Send Messages, Read Message History) before the sync step works.
 
-The post step resolves the URL as: secret → `discord.txt` in the checkout →
-**live raw-fetch from the repo at post time** — so a run that is already
-running will post once the URL is pushed, no re-dispatch needed.
+The post step resolves the URL as: secret → `discord.txt` → live raw-fetch —
+so a run that is already running will post once the URL is pushed.
 
 ## Notes
 - The profile dir caches Cloudflare's `cf_clearance`, so repeat runs on the
   same host skip most challenges. Ephemeral hosts (Docker) re-earn it each
   run — headful passes in seconds, headless needs the UA override (built in).
-- `cookies.json`, `main.py`, `post.py`, `raffle-joiner-selenium.py` in this
-  folder are copies of the originals, kept for reference.
+- `main.py`, `post.py`, `raffle-joiner-selenium.py` (and the old `cookies.json`
+  dump) are copies of the originals, kept for reference; the cookie/token files
+  are git-ignored, so only the code is public.
 - **Verify joins by counters:** the three `.raffle-list-stat h1` panels are
   `open X/Y` (you're entered in X of Y open raffles), lifetime `entered`, and
   `won`. A ~40-line headless probe that injects `cookie.txt` and dumps those
@@ -149,7 +153,9 @@ running will post once the URL is pushed, no re-dispatch needed.
   the PC-side watchdog are the engine, cron is insurance. A workflow that
   listens to itself via `workflow_run` can't be `workflow_dispatch`ed (HTTP
   422 "cannot listen to itself") — that's why there's no self-chaining.
-- **Secret hygiene:** the runner's `SCRAPTF_COOKIE` was literally `***`
-  (proven via a `base64` echo `Kioq` + matching sha256) — fingerprint secret
-  values with `sha256(...)[:10]` and read them past log masking with
-  `rev`/`base64` instead of printing them.
+- **Secret hygiene:** the runner's `SCRAPTF_COOKIE` env was literally `***`
+  for months — not a broken secret store, but the workflow-write path masking
+  the secrets expressions to `***` when saving the file (fixed with `sed`; the
+  terminal preserves them, the patch/write path did not). Set secrets with
+  `gh secret set` via a stdin pipe, and read values past log masking with
+  `rev`/`base64`.
