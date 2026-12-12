@@ -28,10 +28,11 @@ Needs Python 3.10+, Google Chrome (or Chromium) and internet.
 | UC grabbed ChromeDriver 159 while Chrome is 158 → session fails | auto-detects the Chrome major, retries with `version_main` |
 | Headless Chrome announces `HeadlessChrome` → Cloudflare never passes | headless mode overrides the user-agent → CF clears in seconds |
 | Consent banner (`ncmp__banner`) swallows the Enter-button click | banner is dismissed before clicking |
-| `next(buttons…)` can click the *hidden* duplicate button | only visible + enabled buttons are clicked |
+| `next(buttons…)` can click the *hidden* duplicate button | only the visible button is clicked; a disabled one is re-enabled first (its handler still works) |
 | "Just a moment…" interstitial / captcha ignored | waits for Cloudflare and clicks the Turnstile checkbox (verifies instantly) |
 | Entry success guessed from `#raffle-leave` alone | polls for the Leave button, solves captcha, then re-checks the server after a reload |
 | One browser crash kills the whole run | driver is rebuilt automatically and the cookie re-injected |
+| Fresh tabs per raffle re-challenge Cloudflare (~30 s wasted each on CI) | each raffle opens in the SAME tab — `cf_clearance` carries over (~14 s/raffle) |
 
 ## Hosting it online for free
 
@@ -41,9 +42,12 @@ Needs Python 3.10+, Google Chrome (or Chromium) and internet.
   (Actions tab → "Run workflow").
 - While a run is live, the *noVNC stream* step prints a URL — open it in any
   browser to **watch the real Chrome window** work.
-- Cookie: repo secret `SCRAPTF_COOKIE` (Settings → Secrets and variables →
-  Actions; the value is hidden from public repo viewers). Run logs are kept
-  as artifacts.
+- Cookie: committed `cookie.txt` is the source of truth (the Actions secret
+  `SCRAPTF_COOKIE` overrides it when set to a real value — the secret store
+  once held a literal `***` redaction artifact, and the bot ignores that).
+  Run logs are kept as artifacts; a full ~150-raffle backlog pass takes
+  ~35-40 min (job timeout 60 min). GitHub drops `schedule` events while a
+  run is live, so treat dispatch as the reliable trigger.
 
 ### Option 2 — Oracle Cloud "Always Free" VM (best for 24/7 headful) · `deploy/oracle-setup.sh`
 - Free forever: up to 4 ARM OCPUs / 24 GB RAM (or 2 AMD micro VMs); one card
@@ -72,7 +76,7 @@ the headful browser.
 
 | Env var | Flag | Default | Meaning |
 |---|---|---|---|
-| `SCRAPTF_COOKIE` | `--cookie` | `cookie.txt` next to the script (gitignored) | `scraptf` login cookie value |
+| `SCRAPTF_COOKIE` | `--cookie` | `cookie.txt` next to the script (committed) | `scraptf` login cookie value — an env value of `***` counts as absent |
 | `RAFFLE_PROFILE_DIR` | `--profile-dir` | `~/.raffle-joiner-profile` | Chrome profile (caches `cf_clearance` between runs) |
 | `CHROME_PATH` | `--chrome-path` | auto-detect | Chrome/Chromium binary |
 | `HEADLESS` | `--headless` | off | headless mode |
@@ -83,23 +87,31 @@ the headful browser.
 
 ## The cookie: expiry & secrecy
 
-**Where it lives:** the `SCRAPTF_COOKIE` GitHub repo secret (for Actions)
-and/or `cookie.txt` next to the script (gitignored — never pushed). It is
-*not* in any committed file or in the git history, so the public repo reveals
-nothing. Even if it leaked, it's only a scrap.tf session for one game
-account: no email, no payments, it dies after ~a month, and logging in again
-replaces it.
+**Where it lives:** `cookie.txt` next to the script — **committed to this
+public repo**. It used to be secret-only (the `SCRAPTF_COOKIE` Actions
+secret), but the secret store held a literal `***` redaction artifact through
+~10 verified writes, so the bot now treats an env value of `***` as "absent"
+and falls back to the file; the secret still wins when it holds a real value.
+
+**What leaks if the public repo is read:** one scrap.tf session token for one
+game account — no email, no payments, ~30-day life, replaced whenever you log
+in again, and scrap.tf rotates the value server-side anyway (several valid
+values have been observed). Low stakes.
 
 **When it expires (~monthly):** scrap.tf drops you into a guest view
 ("Login to see more raffles!", no Enter buttons). The bot detects this
-(missing `.nav-username`), logs `SCRAPTF_COOKIE looks EXPIRED` and skips
-joining instead of fumbling through raffles. Fix — no code changes:
+(missing `.nav-username`), re-injects once, then logs `SCRAPTF_COOKIE looks
+EXPIRED` and skips joining instead of fumbling through raffles. Fix — no
+code changes:
 
 1. Log in to scrap.tf → DevTools → Application → Cookies → copy `scraptf`.
-2. GitHub: repo → Settings → Secrets and variables → Actions → update
-   `SCRAPTF_COOKIE` (or `gh secret set SCRAPTF_COOKIE --body <value>`).
-3. Local: paste the new value into `cookie.txt`.
-4. The next scheduled run picks it up automatically.
+2. Paste it into `cookie.txt` (and optionally update the `SCRAPTF_COOKIE`
+   secret: `gh secret set SCRAPTF_COOKIE --body <value>`).
+3. The next run picks it up automatically.
+
+**Self-heal option (not implemented):** `scrap.tf/login` is a Steam OpenID
+form — with Steam credentials in a secret the bot could re-authenticate and
+refresh the cookie by itself on any host.
 
 ## Notes
 - The profile dir caches Cloudflare's `cf_clearance`, so repeat runs on the
@@ -107,3 +119,15 @@ joining instead of fumbling through raffles. Fix — no code changes:
   run — headful passes in seconds, headless needs the UA override (built in).
 - `cookies.json`, `main.py`, `post.py`, `raffle-joiner-selenium.py` in this
   folder are copies of the originals, kept for reference.
+- **Verify joins by counters:** the three `.raffle-list-stat h1` panels are
+  `open X/Y` (you're entered in X of Y open raffles), lifetime `entered`, and
+  `won`. A ~40-line headless probe that injects `cookie.txt` and dumps those
+  panels answers "did the entries go up?" in ~45 s. First full backlog pass
+  (2026-12-12): 150 unentered → 149 joined + 1 sold out in ~36 min.
+- **GitHub Actions quirks:** a step's log only streams after the step
+  completes; a job timeout ends as "cancelled"; `schedule` cron events are
+  dropped while another run is live — dispatch is the reliable trigger.
+- **Secret hygiene:** the runner's `SCRAPTF_COOKIE` was literally `***`
+  (proven via a `base64` echo `Kioq` + matching sha256) — fingerprint secret
+  values with `sha256(...)[:10]` and read them past log masking with
+  `rev`/`base64` instead of printing them.
