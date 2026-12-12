@@ -89,3 +89,52 @@ jobs:
           path: raffle-bot.log
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Post run output to Discord
+        if: always()
+        env:
+          DISCORD_WEBHOOK: "***"
+        run: |
+          URL="${DISCORD_WEBHOOK:-}"
+          if [ -z "$URL" ] || [ "$URL" = "***" ]; then
+            [ -f discord.txt ] && URL="$(tr -d '\r\n' < discord.txt)"
+          fi
+          if [ -z "$URL" ]; then
+            echo "no Discord webhook configured — skipping post"
+            exit 0
+          fi
+          LOG="raffle-bot.log"
+          STATS=""
+          [ -f "$LOG" ] && STATS="$(grep -o 'open: [0-9]*/[0-9]* | entered: [0-9,]* | won: [0-9,]*' "$LOG" | tail -1 || true)"
+          JOINS="$(grep -c 'ENTERED ' "$LOG" 2>/dev/null || true)"
+          [ -n "$JOINS" ] || JOINS=0
+          EXPIRED=""
+          grep -q 'looks EXPIRED' "$LOG" 2>/dev/null && EXPIRED="yes" || true
+          OPEN="$(printf '%s' "$STATS" | sed -n 's/.*open: \([0-9]*\/[0-9]*\).*/\1/p' || true)"
+          LIFETIME="$(printf '%s' "$STATS" | sed -n 's/.*entered: \([0-9,]*\).*/\1/p' || true)"
+          WON="$(printf '%s' "$STATS" | sed -n 's/.*won: \([0-9,]*\).*/\1/p' || true)"
+          [ -n "$OPEN" ] || OPEN="?"
+          [ -n "$LIFETIME" ] || LIFETIME="?"
+          [ -n "$WON" ] || WON="?"
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          MSG="🎟️ Raffle bot — run finished
+          Entered: **$OPEN** open raffles
+          Lifetime entries: $LIFETIME | Won: $WON
+          Joined this run: $JOINS"
+          if [ -n "$EXPIRED" ]; then
+            MSG="$MSG
+          ⚠️ cookie looks EXPIRED — refresh cookie.txt"
+          fi
+          MSG="$MSG
+          Run: $RUN_URL"
+          python - "$URL" "$MSG" <<'PY'
+          import json, sys, urllib.request
+          url, msg = sys.argv[1], sys.argv[2]
+          req = urllib.request.Request(url, data=json.dumps({"content": msg}).encode(),
+                                       headers={"Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print("discord post:", r.status)
+          except Exception as e:
+              print("discord post failed:", type(e).__name__, e)
+          PY
