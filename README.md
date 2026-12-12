@@ -38,16 +38,19 @@ Needs Python 3.10+, Google Chrome (or Chromium) and internet.
 
 ### Option 1 — GitHub Actions (no card, no server) · `.github/workflows/raffle-bot.yml`
 - Free: unlimited minutes on a **public** repo (2 000 min/month on private).
-- Runs **headful** Chromium on Xvfb (`DISPLAY=:99`) every 30 min + on demand
-  (Actions tab → "Run workflow").
+- **Marathon model:** each run loops ~5 h 50 m (`--max-cycles 0`, job timeout
+  350) — scanning + joining every 45-120 s — so one dispatch covers ~6 h even
+  if nothing else triggers. An off-peak hourly cron (`7,37`) is insurance: it
+  cancels + refreshes the live run (`cancel-in-progress`). GitHub's cron is
+  cold on new repos (0 fires in 3.5 h of testing) — the marathon + a Hermes
+  watchdog on your PC cover the gaps; manual = Actions tab → "Run workflow".
 - While a run is live, the *noVNC stream* step prints a URL — open it in any
   browser to **watch the real Chrome window** work.
 - Cookie: committed `cookie.txt` is the source of truth (the Actions secret
   `SCRAPTF_COOKIE` overrides it when set to a real value — the secret store
   once held a literal `***` redaction artifact, and the bot ignores that).
-  Run logs are kept as artifacts; a full ~150-raffle backlog pass takes
-  ~35-40 min (job timeout 60 min). GitHub drops `schedule` events while a
-  run is live, so treat dispatch as the reliable trigger.
+  Run logs are kept as artifacts; the ~150-raffle backlog took ~36 min.
+- **Every run reports to Discord** — see "Discord run reports" below.
 
 ### Option 2 — Oracle Cloud "Always Free" VM (best for 24/7 headful) · `deploy/oracle-setup.sh`
 - Free forever: up to 4 ARM OCPUs / 24 GB RAM (or 2 AMD micro VMs); one card
@@ -113,6 +116,22 @@ code changes:
 form — with Steam credentials in a secret the bot could re-authenticate and
 refresh the cookie by itself on any host.
 
+## Discord run reports
+
+Every finished (or cancelled/timed-out) run posts to **`#raffle-bot`**:
+`Entered: x/x open raffles`, lifetime entries, raffles won, the joins from
+that run, and the run URL — plus a ⚠️ line when the cookie looks expired.
+
+**One-time setup (the bot's Discord role lacks the permissions):**
+1. Create the channel (done: `#raffle-bot`).
+2. Channel ⚙️ → Integrations → Webhooks → **New Webhook** → copy the URL.
+3. Commit it as `discord.txt` in the repo root (or set the `DISCORD_WEBHOOK`
+   secret — a `***` value counts as absent, same as the cookie).
+
+The post step resolves the URL as: secret → `discord.txt` in the checkout →
+**live raw-fetch from the repo at post time** — so a run that is already
+running will post once the URL is pushed, no re-dispatch needed.
+
 ## Notes
 - The profile dir caches Cloudflare's `cf_clearance`, so repeat runs on the
   same host skip most challenges. Ephemeral hosts (Docker) re-earn it each
@@ -125,8 +144,11 @@ refresh the cookie by itself on any host.
   panels answers "did the entries go up?" in ~45 s. First full backlog pass
   (2026-12-12): 150 unentered → 149 joined + 1 sold out in ~36 min.
 - **GitHub Actions quirks:** a step's log only streams after the step
-  completes; a job timeout ends as "cancelled"; `schedule` cron events are
-  dropped while another run is live — dispatch is the reliable trigger.
+  completes; a job timeout/cancel ends as "cancelled"; `schedule` cron stayed
+  cold on this new repo (0 fires across 13+ boundaries) — the marathon run +
+  the PC-side watchdog are the engine, cron is insurance. A workflow that
+  listens to itself via `workflow_run` can't be `workflow_dispatch`ed (HTTP
+  422 "cannot listen to itself") — that's why there's no self-chaining.
 - **Secret hygiene:** the runner's `SCRAPTF_COOKIE` was literally `***`
   (proven via a `base64` echo `Kioq` + matching sha256) — fingerprint secret
   values with `sha256(...)[:10]` and read them past log masking with
