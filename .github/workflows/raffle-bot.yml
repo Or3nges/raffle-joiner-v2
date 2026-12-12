@@ -136,6 +136,7 @@ jobs:
       - name: Run raffle bot (marathon loop, headful on Xvfb)
         env:
           SCRAPTF_COOKIE: "${{ secrets.SCRAPTF_COOKIE }}"
+          DISCORD_WEBHOOK: "${{ secrets.DISCORD_WEBHOOK }}"
         run: |
           set -o pipefail
           python raffle_bot.py --max-cycles "${{ inputs.max_cycles || 0 }}" 2>&1 | tee raffle-bot.log
@@ -195,8 +196,6 @@ jobs:
             MSG="$MSG
           ⚠️ cookie looks EXPIRED — paste a fresh scraptf cookie (reply here or in the Hermes chat) and it gets committed"
           fi
-          MSG="$MSG
-          Run: $RUN_URL"
           python - "$URL" "$TOK" "$MSG" <<'PY'
           import json, sys, urllib.request
           url, tok, msg = sys.argv[1], sys.argv[2], sys.argv[3]

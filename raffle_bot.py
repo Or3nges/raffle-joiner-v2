@@ -39,6 +39,7 @@ warns "SCRAPTF_COOKIE looks EXPIRED" and skips joining instead of fumbling.
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import random
@@ -46,6 +47,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import undetected_chromedriver as uc
@@ -154,6 +156,8 @@ class RaffleBot:
         self.driver = None
         self.last_counter = None
         self.entered_this_run = 0
+        self.won_this_run = 0
+        self.known_won = None  # baseline won-id set; None until the first cycle
         self.stats = {}
 
     # ---------------------------------------------------------------- driver
@@ -372,6 +376,23 @@ class RaffleBot:
         except WebDriverException:
             pass
         return won
+
+    def _discord_post(self, msg: str) -> None:
+        """Post a message to #raffle-bot via the webhook (no-op if unset)."""
+        url = os.environ.get("DISCORD_WEBHOOK", "").strip()
+        if not url or url == "***":
+            return
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps({"content": msg}).encode(),
+                headers={"Content-Type": "application/json",
+                         "User-Agent": "raffle-joiner-v2"},
+            )
+            with urllib.request.urlopen(req, timeout=30) as r:
+                log(f"discord post: {r.status}")
+        except Exception as e:
+            log(f"discord post failed: {type(e).__name__} {e}")
 
     def _unentered_raffles(self, won_ids: set[str]) -> list[str]:
         links = [
@@ -646,6 +667,20 @@ class RaffleBot:
         self._scroll_to_bottom()
         self._update_stats()
         won = self._won_raffle_ids()
+        if self.known_won is None:
+            self.known_won = won  # baseline: lifetime wins, announce nothing
+        else:
+            new_won = won - self.known_won
+            if new_won:
+                self.won_this_run += len(new_won)
+                for rid in sorted(new_won):
+                    log(f"WON raffle {rid}")
+                label = "a raffle" if len(new_won) == 1 else f"{len(new_won)} raffles"
+                self._discord_post(
+                    f"🎉 Won {label}! — won this run: **{self.won_this_run}** "
+                    f"({len(won)} lifetime)"
+                )
+            self.known_won = won
         links = self._unentered_raffles(won)
         if self.args.limit:
             links = links[: self.args.limit]
