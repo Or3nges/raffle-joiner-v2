@@ -29,6 +29,60 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Cloud-side Discord hand-off: read #raffle-bot, and if the user replied
+      # with a bare cookie token, commit it to cookie.txt BEFORE the bot starts
+      # — so "send the cookie via Discord" works with no PC anywhere.
+      - name: Sync cookie from Discord (cloud hand-off — no PC needed)
+        env:
+          DISCORD_TOKEN: "***"
+        run: |
+          TOK="${DISCORD_TOKEN:-}"
+          if [ -z "$TOK" ] || [ "$TOK" = "***" ]; then
+            [ -f discord_token.txt ] && TOK="$(tr -d ' \r\n' < discord_token.txt)"
+          fi
+          if [ -z "$TOK" ]; then
+            echo "no Discord token (discord_token.txt / DISCORD_TOKEN secret) — skipping sync"
+            exit 0
+          fi
+          export DISCORD_TOKEN_RT="$TOK"
+          python3 - <<'PY'
+          import json, os, re, urllib.request, pathlib
+          tok = os.environ["DISCORD_TOKEN_RT"]
+          ch  = "1581140230256201809"
+          H   = {"Authorization": f"Bot {tok}", "User-Agent": "raffle-joiner-v2/sync",
+                 "Content-Type": "application/json"}
+          try:
+              req = urllib.request.Request(
+                  f"https://discord.com/api/v10/channels/{ch}/messages?limit=20", headers=H)
+              msgs = json.load(urllib.request.urlopen(req, timeout=30))
+          except Exception as e:
+              print("discord read failed:", type(e).__name__, e)
+              msgs = []
+          cur = pathlib.Path("cookie.txt")
+          have = cur.read_text(encoding="utf-8").strip() if cur.exists() else ""
+          pat = re.compile(r"^[A-Za-z0-9]{15,60}$")
+          for m in msgs:                          # newest first
+              if m.get("author", {}).get("bot"):
+                  continue
+              c = (m.get("content") or "").strip()
+              if pat.match(c) and c != have:
+                  cur.write_text(c + "\n", encoding="utf-8")
+                  print(f"COOKIE SYNCED from Discord: {c[:8]}...")
+                  body = json.dumps({"content":
+                      "✅ cookie updated — the bot picks it up on this very run."}).encode()
+                  try:
+                      r2 = urllib.request.Request(
+                          f"https://discord.com/api/v10/channels/{ch}/messages",
+                          data=body, headers=H)
+                      urllib.request.urlopen(r2, timeout=30)
+                      print("confirmation posted")
+                  except Exception as e:
+                      print("confirm post failed:", type(e).__name__, e)
+                  break
+          else:
+              print("no new cookie reply in #raffle-bot")
+          PY
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -94,6 +148,7 @@ jobs:
         if: always()
         env:
           DISCORD_WEBHOOK: "***"
+          DISCORD_TOKEN: "***"
         run: |
           URL="${DISCORD_WEBHOOK:-}"
           if [ -z "$URL" ] || [ "$URL" = "***" ]; then
@@ -102,8 +157,15 @@ jobs:
           if [ -z "$URL" ] || [ "$URL" = "***" ]; then
             URL="$(curl -sf "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/discord.txt" 2>/dev/null | tr -d '\r\n' || true)"
           fi
+          TOK=""
           if [ -z "$URL" ]; then
-            echo "no Discord webhook configured — skipping post"
+            TOK="${DISCORD_TOKEN:-}"
+            if [ -z "$TOK" ] || [ "$TOK" = "***" ]; then
+              [ -f discord_token.txt ] && TOK="$(tr -d ' \r\n' < discord_token.txt)"
+            fi
+          fi
+          if [ -z "$URL" ] && [ -z "$TOK" ]; then
+            echo "no Discord webhook or token — skipping post"
             exit 0
           fi
           LOG="raffle-bot.log"
@@ -130,11 +192,18 @@ jobs:
           fi
           MSG="$MSG
           Run: $RUN_URL"
-          python - "$URL" "$MSG" <<'PY'
+          python - "$URL" "$TOK" "$MSG" <<'PY'
           import json, sys, urllib.request
-          url, msg = sys.argv[1], sys.argv[2]
-          req = urllib.request.Request(url, data=json.dumps({"content": msg}).encode(),
-                                       headers={"Content-Type": "application/json"})
+          url, tok, msg = sys.argv[1], sys.argv[2], sys.argv[3]
+          if url:
+              req = urllib.request.Request(url, data=json.dumps({"content": msg}).encode(),
+                                           headers={"Content-Type": "application/json"})
+          else:
+              req = urllib.request.Request(
+                  "https://discord.com/api/v10/channels/1581140230256201809/messages",
+                  data=json.dumps({"content": msg}).encode(),
+                  headers={"Authorization": f"Bot {tok}", "Content-Type": "application/json",
+                           "User-Agent": "raffle-joiner-v2"})
           try:
               with urllib.request.urlopen(req, timeout=30) as r:
                   print("discord post:", r.status)
@@ -149,7 +218,7 @@ jobs:
             git config user.name "raffle-bot"
             git config user.email "raffle-bot@users.noreply.github.com"
             git add cookie.txt
-            git commit -q -m "cookie: refreshed by steam self-heal (run ${GITHUB_RUN_ID})"
+            git commit -q -m "cookie: refreshed (Discord sync / steam self-heal, run ${GITHUB_RUN_ID})"
             GIT_TERMINAL_PROMPT=0 git push -q origin main || echo "cookie push failed (retries next run)"
           else
             echo "cookie.txt unchanged — nothing to commit"
