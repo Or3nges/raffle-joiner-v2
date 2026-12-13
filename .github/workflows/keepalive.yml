@@ -1,0 +1,113 @@
+name: Raffle bot keepalive
+
+# Cloud heartbeat — the GitHub-Actions replacement for the PC-side Hermes
+# cronjobs (hourly dispatch watchdog + Discord cookie listener). It runs on
+# GitHub's own runners, so the PC being off/sleeping no longer matters:
+#   (a) dispatch a fresh raffle-bot marathon when the latest run is idle;
+#   (b) read #raffle-bot for a fresh cookie token -> update the secret and
+#       confirm in-channel (the hourly cloud cookie hand-off).
+
+on:
+  schedule:
+    # Every 30 min, offset off the bot's own 7,37 cron and GitHub's flaky :00/:30.
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write   # gh workflow run (dispatch) + gh secret set (cookie)
+  contents: read
+
+concurrency:
+  group: raffle-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Keep the marathon alive + sync cookie from Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DISCORD_TOKEN: "${{ secrets.DISCORD_TOKEN }}"
+          DISCORD_WEBHOOK: "${{ secrets.DISCORD_WEBHOOK }}"
+        run: |
+          set -uo pipefail
+
+          # ---- (a) dispatch a fresh marathon when the bot is idle ----
+          STATUS="$(gh run list --workflow raffle-bot.yml --branch main \
+            --limit 1 --json status --jq '.[0].status' 2>/dev/null || echo unknown)"
+          echo "latest raffle-bot run status: $STATUS"
+          if [ "$STATUS" = "in_progress" ] || [ "$STATUS" = "queued" ]; then
+            echo "bot already live — nothing to dispatch"
+          else
+            echo "bot idle — dispatching a fresh marathon ..."
+            gh workflow run raffle-bot.yml --ref main \
+              && echo "dispatched OK" || echo "dispatch FAILED"
+          fi
+
+          # ---- (b) cookie hand-off: newest non-bot bare-token message ----
+          TOK="${DISCORD_TOKEN:-}"
+          if [ -z "$TOK" ] || [ "$TOK" = "***" ]; then
+            echo "no Discord token — skipping cookie sync"
+            exit 0
+          fi
+          export DISCORD_TOKEN_RT="$TOK"
+          NEWCOOKIE="$(python3 - <<'PY'
+          import json, os, re, urllib.request
+          tok = os.environ["DISCORD_TOKEN_RT"]
+          ch  = "1581140230256201809"
+          H   = {"Authorization": f"Bot {tok}", "User-Agent": "raffle-keepalive/1.0"}
+          try:
+              req = urllib.request.Request(
+                  f"https://discord.com/api/v10/channels/{ch}/messages?limit=25", headers=H)
+              msgs = json.load(urllib.request.urlopen(req, timeout=30))
+          except Exception as e:
+              print("discord read failed:", type(e).__name__, e)
+              msgs = []
+          pat = re.compile(r"^[A-Za-z0-9]{15,60}$")
+          token_msg = None
+          for m in msgs:                          # newest first
+              if m.get("author", {}).get("bot"):
+                  continue
+              c = (m.get("content") or "").strip()
+              if pat.match(c):
+                  token_msg = m
+                  break
+          if not token_msg:
+              print("no cookie reply in #raffle-bot")
+          else:
+              # only act when the token is NEWER than the last confirmation
+              last_confirm = None
+              for m in msgs:
+                  if m.get("author", {}).get("bot") and \
+                         (m.get("content") or "").startswith("✅ cookie updated"):
+                      last_confirm = m
+                      break
+              if last_confirm and token_msg["timestamp"] <= last_confirm["timestamp"]:
+                  print("cookie already handled (confirmed after this message)")
+              else:
+                  print("NEWCOOKIE:" + token_msg["content"].strip())
+          PY
+          )"
+          case "$NEWCOOKIE" in
+            NEWCOOKIE:*)
+              C="${NEWCOOKIE#NEWCOOKIE:}"
+              if printf '%s' "$C" | gh secret set SCRAPTF_COOKIE; then
+                echo "cookie secret updated: ${C:0:8}..."
+              else
+                echo "gh secret set failed (will retry next tick)"
+              fi
+              HOOK="${DISCORD_WEBHOOK:-}"
+              if [ -n "$HOOK" ] && [ "$HOOK" != "***" ]; then
+                curl -sf -X POST -H "Content-Type: application/json" \
+                  -H "User-Agent: raffle-keepalive/1.0" \
+                  --data-raw '{"content":"✅ cookie updated"}' "$HOOK" >/dev/null \
+                  && echo "confirmation posted" || echo "confirm post failed"
+              fi
+              ;;
+            *)
+              echo "$NEWCOOKIE"
+              ;;
+          esac
