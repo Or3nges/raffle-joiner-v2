@@ -725,20 +725,23 @@ class RaffleBot:
         log(f"cycle complete — entered {self.entered_this_run} raffle(s) this run")
 
     def run(self) -> None:
-        for attempt in (1, 2, 3):
+        for attempt in (1, 2, 3, 4, 5):
             try:
                 self.driver = self._setup_driver()
                 self._ensure_login()
                 break
             except Exception as e:
-                log(f"browser start failed ({type(e).__name__}) — attempt {attempt}/3")
+                log(f"browser start failed ({type(e).__name__}) — attempt {attempt}/5")
                 try:
                     self.driver.quit()
                 except Exception:
                     pass
-                if attempt == 3:
+                # A corrupt/locked cached profile can make Chrome refuse to start —
+                # wipe it so the next attempt gets a clean one.
+                shutil.rmtree(self.profile_dir, ignore_errors=True)
+                if attempt == 5:
                     raise
-                time.sleep(10)
+                time.sleep(10 * attempt)
         cycle = 0
         try:
             while True:
