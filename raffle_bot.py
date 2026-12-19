@@ -284,7 +284,7 @@ class RaffleBot:
             except Exception:
                 pass
             self._inject_cookie()
-            if self._is_logged_in():
+            if self._logged_in():
                 log(f"cookie injection: verified (attempt {attempt})")
                 return
             log(f"cookie injection: not logged in (attempt {attempt}) — retrying")
