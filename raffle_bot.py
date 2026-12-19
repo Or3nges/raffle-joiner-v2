@@ -713,6 +713,9 @@ class RaffleBot:
             return False
 
     def _cycle(self) -> None:
+        # Rotate proxies aggressively — don't reuse the same egress for the
+        # whole run. Every cycle gets a fresh live proxy.
+        self.proxy = self._next_proxy()
         try:
             self.driver.get(BASE_URL)
         except Exception as e:
