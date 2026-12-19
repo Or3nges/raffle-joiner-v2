@@ -271,21 +271,25 @@ class RaffleBot:
             return False
 
     def _ensure_login(self):
-        """Inject the scraptf session cookie, then let Cloudflare settle."""
+        """Inject the scraptf session cookie, then verify the session is really live."""
         if not self.cookie_value:
             log("WARNING: no scraptf cookie — set SCRAPTF_COOKIE env, "
                 "--cookie, or cookie.txt (guest view cannot enter raffles)")
-        try:
-            self.driver.get(BASE_URL)
-        except Exception as e:
-            # e.g. page-load timeout while Cloudflare churns — the page keeps
-            # loading in the background; the cycle's CF wait handles it.
-            log(f"first load slow ({type(e).__name__}) — continuing anyway")
-        if self.cookie_value:
-            log(f"cookie: *** {len(self.cookie_value)} chars, "
-                f"sha256={hashlib.sha256(self.cookie_value.encode()).hexdigest()[:10]}")
-            ok = self._inject_cookie()
-            log(f"cookie injection: {'verified' if ok else 'FAILED — cycle will retry'}")
+            return
+        log(f"cookie: *** {len(self.cookie_value)} chars, "
+            f"sha256={hashlib.sha256(self.cookie_value.encode()).hexdigest()[:10]}")
+        for attempt in (1, 2, 3):
+            try:
+                self.driver.get(BASE_URL)
+            except Exception:
+                pass
+            self._inject_cookie()
+            if self._is_logged_in():
+                log(f"cookie injection: verified (attempt {attempt})")
+                return
+            log(f"cookie injection: not logged in (attempt {attempt}) — retrying")
+            time.sleep(2)
+        log("cookie injection: FAILED after 3 attempts — run is useless without a session")
 
     # ------------------------------------------------------------ cloudflare
 
