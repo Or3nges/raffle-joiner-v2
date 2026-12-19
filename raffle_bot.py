@@ -714,8 +714,13 @@ class RaffleBot:
 
     def _cycle(self) -> None:
         # Rotate proxies aggressively — don't reuse the same egress for the
-        # whole run. Every cycle gets a fresh live proxy.
+        # whole run. Every cycle gets a fresh live proxy, and the browser is
+        # restarted so the new egress actually takes effect.
+        old_proxy = self.proxy
         self.proxy = self._next_proxy()
+        if self.proxy != old_proxy:
+            log(f"proxy rotated: {old_proxy or 'direct'} -> {self.proxy} — restarting browser")
+            self._hard_restart_browser()
         try:
             self.driver.get(BASE_URL)
         except Exception as e:
