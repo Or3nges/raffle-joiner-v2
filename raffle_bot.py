@@ -222,6 +222,13 @@ class RaffleBot:
         return options
 
     def _setup_driver(self):
+        # Clear any stale Chrome profile lock so a half-dead previous run can't
+        # block the next launch (the "profile in use by another process" dialog).
+        for lock in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+            try:
+                os.remove(os.path.join(self.profile_dir, lock))
+            except OSError:
+                pass
         log("--- Scrap.TF Raffle Bot v2 ---")
         log(f"mode       : {'headless' if self.headless else 'headful (non-headless)'}")
         log(f"profile    : {self.profile_dir}")
