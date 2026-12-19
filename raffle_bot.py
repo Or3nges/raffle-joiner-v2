@@ -569,10 +569,11 @@ class RaffleBot:
             self._sleep(0.8, 1.8)
             log(f"{raffle_id}: entering (entries {self._entries_text()})")
 
-            # Human-like click first; if the page ignores it (an overlay can
-            # silently swallow ActionChains clicks), fall back to a direct
-            # JS click. Either way, wait for the Leave button and solve the
-            # captcha checkbox whenever Cloudflare shows one.
+            # Human-like click: move the mouse in a curve, pause, then click.
+            # If the page ignores it (an overlay can silently swallow
+            # ActionChains clicks), fall back to a direct JS click. Either way,
+            # wait for the Leave button and solve the captcha checkbox whenever
+            # Cloudflare shows one.
             entered = False
             for attempt in (1, 2):
                 if attempt == 2:
@@ -580,7 +581,14 @@ class RaffleBot:
                     button = self._find_enter_button(wait=5) or button
                 try:
                     if attempt == 1:
-                        ActionChains(self.driver).move_to_element(button).pause(
+                        # Human-like mouse movement: curve toward the button.
+                        loc = button.location
+                        size = button.size
+                        target_x = loc["x"] + size["width"] / 2
+                        target_y = loc["y"] + size["height"] / 2
+                        ActionChains(self.driver).move_by_offset(
+                            random.randint(-50, 50), random.randint(-30, 30)
+                        ).pause(random.uniform(0.3, 0.7)).move_to_element(button).pause(
                             random.uniform(0.5, 1.2)
                         ).click().perform()
                     else:
