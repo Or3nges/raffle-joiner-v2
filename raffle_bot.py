@@ -153,7 +153,11 @@ class RaffleBot:
         self.chrome_path = args.chrome_path or os.environ.get("CHROME_PATH")
         self.headless = args.headless or os.environ.get("HEADLESS", "").lower() in ("1", "true", "yes")
         self.chrome_major = detect_chrome_major()
-        self.proxy = self._pick_proxy()
+        # Egress strategy: normal IP first; proxy only as a fallback when the
+        # direct connection is walled. _pick_proxy rotates to the next live one.
+        self.proxy = None
+        self.proxy_pool = self._fetch_proxy_pool()
+        self.proxy_idx = 0
         self.driver = None
         self.last_counter = None
         self.entered_this_run = 0
@@ -165,35 +169,42 @@ class RaffleBot:
 
     # ---------------------------------------------------------------- driver
 
-    def _pick_proxy(self):
-        """Fetch a free proxy pool, test liveness, first live wins.
-
-        Cloudflare sometimes parks the GitHub-runner datacenter ASN, so we route
-        the browser through a different egress. Each candidate is liveness-tested
-        against scrap.tf before use — an invalid proxy is never handed to Chrome.
-        """
+    def _fetch_proxy_pool(self):
+        """Fetch the free proxy pool; return the list of 'host:port'."""
         try:
             import urllib.request
             url = ("https://api.proxyscrape.com/v2/?request=getproxies"
                    "&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all")
             req = urllib.request.Request(url, headers={"User-Agent": "raffle-joiner-v2"})
             raw = urllib.request.urlopen(req, timeout=10).read().decode()
-            for line in raw.splitlines():
-                hp = line.strip()
-                if not hp or ":" not in hp:
-                    continue
-                # Liveness test: can we actually reach scrap.tf through it?
-                try:
-                    ph = urllib.request.ProxyHandler({"http": f"http://{hp}", "https": f"http://{hp}"})
-                    op = urllib.request.build_opener(ph)
-                    op.open(urllib.request.Request("https://scrap.tf/",
-                            headers={"User-Agent": "raffle-joiner-v2"}), timeout=8)
-                    log(f"proxy live: {hp}")
-                    return hp
-                except Exception:
-                    continue
+            return [ln.strip() for ln in raw.splitlines()
+                    if ln.strip() and ":" in ln]
         except Exception as e:
             log(f"proxy fetch failed: {type(e).__name__}")
+            return []
+
+    def _next_proxy(self):
+        """Rotate to the next live proxy; liveness-test each before use.
+
+        Normal IP is the default egress; this is only called when the direct
+        connection is walled. Each candidate is liveness-tested against
+        scrap.tf, and a dead one is skipped for the next.
+        """
+        if not self.proxy_pool:
+            return None
+        import urllib.request
+        for _ in range(len(self.proxy_pool)):
+            hp = self.proxy_pool[self.proxy_idx % len(self.proxy_pool)]
+            self.proxy_idx += 1
+            try:
+                ph = urllib.request.ProxyHandler({"http": f"http://{hp}", "https": f"http://{hp}"})
+                op = urllib.request.build_opener(ph)
+                op.open(urllib.request.Request("https://scrap.tf/",
+                        headers={"User-Agent": "raffle-joiner-v2"}), timeout=8)
+                log(f"proxy live: {hp}")
+                return hp
+            except Exception:
+                continue
         return None
 
     def _build_options(self):
@@ -702,6 +713,8 @@ class RaffleBot:
         self._sleep(3, 5)
         if not self._wait_past_cloudflare(120):
             self.cf_stuck += 1
+            # Normal IP is walled — rotate to the next live proxy.
+            self.proxy = self._next_proxy()
             log(f"Cloudflare wall did not resolve (stuck {self.cf_stuck} "
                 f"cycle(s)) — retrying next cycle")
             if self.cf_stuck >= 3:
