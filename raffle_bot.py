@@ -153,6 +153,7 @@ class RaffleBot:
         self.chrome_path = args.chrome_path or os.environ.get("CHROME_PATH")
         self.headless = args.headless or os.environ.get("HEADLESS", "").lower() in ("1", "true", "yes")
         self.chrome_major = detect_chrome_major()
+        self.proxy = self._pick_proxy()
         self.driver = None
         self.last_counter = None
         self.entered_this_run = 0
@@ -164,6 +165,37 @@ class RaffleBot:
 
     # ---------------------------------------------------------------- driver
 
+    def _pick_proxy(self):
+        """Fetch a free proxy pool, test liveness, first live wins.
+
+        Cloudflare sometimes parks the GitHub-runner datacenter ASN, so we route
+        the browser through a different egress. Each candidate is liveness-tested
+        against scrap.tf before use — an invalid proxy is never handed to Chrome.
+        """
+        try:
+            import urllib.request
+            url = ("https://api.proxyscrape.com/v2/?request=getproxies"
+                   "&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all")
+            req = urllib.request.Request(url, headers={"User-Agent": "raffle-joiner-v2"})
+            raw = urllib.request.urlopen(req, timeout=10).read().decode()
+            for line in raw.splitlines():
+                hp = line.strip()
+                if not hp or ":" not in hp:
+                    continue
+                # Liveness test: can we actually reach scrap.tf through it?
+                try:
+                    ph = urllib.request.ProxyHandler({"http": f"http://{hp}", "https": f"http://{hp}"})
+                    op = urllib.request.build_opener(ph)
+                    op.open(urllib.request.Request("https://scrap.tf/",
+                            headers={"User-Agent": "raffle-joiner-v2"}), timeout=8)
+                    log(f"proxy live: {hp}")
+                    return hp
+                except Exception:
+                    continue
+        except Exception as e:
+            log(f"proxy fetch failed: {type(e).__name__}")
+        return None
+
     def _build_options(self):
         options = uc.ChromeOptions()
         options.add_argument(f"--user-data-dir={self.profile_dir}")
@@ -172,6 +204,8 @@ class RaffleBot:
         options.add_argument("--no-first-run")
         options.add_argument("--no-service-autorun")
         options.add_argument("--password-store=basic")
+        if self.proxy:
+            options.add_argument(f"--proxy-server={self.proxy}")
         if self.headless:
             options.add_argument("--headless=new")
             options.add_argument(f"--user-agent={platform_ua(self.chrome_major)}")
