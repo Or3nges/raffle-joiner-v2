@@ -552,13 +552,23 @@ class RaffleBot:
             self._dismiss_consent_banner()
             log(f"{raffle_id}: entering via AJAX (entries {self._entries_text()})")
 
-            # Call the AJAX endpoint directly via the page's own ScrapTF.Ajax.
-            # This is the same endpoint the button clicks, but it's an API call,
-            # not a page load — so Cloudflare doesn't challenge it.
+            # The site's real Enter flow is ScrapTF.Raffles.EnterRaffle(id, hash,
+            # null, event) — the second arg is a per-raffle hash baked into the
+            # Enter button's onclick. A bare {raffle: id} POST returns success but
+            # never registers, so pull the hash off the button and send it too.
             result = self.driver.execute_async_script("""
                 const callback = arguments[arguments.length - 1];
                 const raffleId = arguments[0];
-                ScrapTF.Ajax("viewraffle/EnterRaffle", {raffle: raffleId}, function(r) {
+                // Grab the per-raffle hash from the Enter button's onclick.
+                let hash = null;
+                const btn = document.getElementById("raffle-enter");
+                if (btn && btn.getAttribute("onclick")) {
+                    const m = btn.getAttribute("onclick").match(/EnterRaffle\\('[^']+',\\s*'([^']+)'/);
+                    if (m) hash = m[1];
+                }
+                // Fall back to the global user hash if the button wasn't found.
+                if (!hash && window.ScrapTF && ScrapTF.User) hash = ScrapTF.User.Hash;
+                ScrapTF.Ajax("viewraffle/EnterRaffle", {raffle: raffleId, hash: hash}, function(r) {
                     callback({success: r.success, message: r.message});
                 }, function(e) {
                     callback({success: false, message: e.message || "Unknown error"});
