@@ -532,10 +532,10 @@ class RaffleBot:
 
     def _process_raffle(self, link: str) -> bool:
         raffle_id = (RAFFLE_ID_RE.search(link) or [None, link])[1]
-        # Use the AJAX endpoint directly instead of clicking the button.
-        # This bypasses the Cloudflare wall because it's an API call, not a
-        # page load. The site uses ScrapTF.Ajax("viewraffle/EnterRaffle", {...})
-        # which POSTs to /ajax/viewraffle/EnterRaffle with csrf=ScrapTF.User.Hash.
+        # Same-tab navigation keeps the Cloudflare clearance earned by the
+        # first challenge — a fresh tab re-challenges every time (~30 s wasted
+        # per raffle on CI). The unentered list is already in memory, so the
+        # list page is never needed again.
         try:
             self.driver.get(link)
         except Exception as e:
@@ -550,52 +550,78 @@ class RaffleBot:
                 return True
 
             self._dismiss_consent_banner()
-            log(f"{raffle_id}: entering via AJAX (entries {self._entries_text()})")
+            button = self._find_enter_button()
+            if button is None:
+                # Some raffles render Enter disabled even though the onclick
+                # handler still enters the raffle — re-enable it, then click.
+                button = self._find_enter_button(wait=3, allow_disabled=True)
+                if button is not None:
+                    try:
+                        self.driver.execute_script("arguments[0].disabled = false;", button)
+                        log(f"{raffle_id}: Enter button was disabled — enabled it manually")
+                    except WebDriverException:
+                        pass
+            if not button:
+                log(f"{raffle_id}: no 'Enter Raffle' button at all (sold out / ended?)")
+                return False
 
-            # The site's real Enter flow is ScrapTF.Raffles.EnterRaffle(id, hash,
-            # null, event) — the second arg is a per-raffle hash baked into the
-            # Enter button's onclick. A bare {raffle: id} POST returns success but
-            # never registers, so pull the hash off the button and send it too.
-            # Wait for ScrapTF to exist first — after a proxy-rotation browser
-            # restart the bundle may not have loaded yet, and ScrapTF.Ajax being
-            # undefined throws a JavascriptException that kills the whole cycle.
-            result = self.driver.execute_async_script("""
-                const callback = arguments[arguments.length - 1];
-                const raffleId = arguments[0];
-                const deadline = Date.now() + 15000;
-                function fire() {
-                    if (!window.ScrapTF || !ScrapTF.Ajax) {
-                        if (Date.now() > deadline) { callback({success: false, message: "ScrapTF not loaded"}); return; }
-                        setTimeout(fire, 250);
-                        return;
-                    }
-                    // Grab the per-raffle hash from the Enter button's onclick.
-                    let hash = null;
-                    const btn = document.getElementById("raffle-enter");
-                    if (btn && btn.getAttribute("onclick")) {
-                        const m = btn.getAttribute("onclick").match(/EnterRaffle\\('[^']+',\\s*'([^']+)'/);
-                        if (m) hash = m[1];
-                    }
-                    if (!hash && window.ScrapTF && ScrapTF.User) hash = ScrapTF.User.Hash;
-                    // The server requires the Cloudflare Turnstile token. The real
-                    // payload is {raffle, captcha, rafflekey, password, hash, flag,
-                    // turnstile_token}. The bot's headless Chrome might not render
-                    // the Turnstile widget, so the token can be null — send it anyway.
-                    const turnstile = (window.ScrapTF && ScrapTF.Raffles && ScrapTF.Raffles.TurnstileToken) || null;
-                    ScrapTF.Ajax("viewraffle/EnterRaffle", {raffle: raffleId, hash: hash, turnstile_token: turnstile}, function(r) {
-                        callback({success: r.success, message: r.message});
-                    }, function(e) {
-                        callback({success: false, message: e.message || "Unknown error"});
-                    });
-                }
-                fire();
-            """, raffle_id)
-            entered = bool(result.get("success"))
+            self._scroll(random.randint(100, 200))
+            self._sleep(0.8, 1.8)
+            log(f"{raffle_id}: entering (entries {self._entries_text()})")
+
+            # Human-like click: move the mouse in a curve, pause, then click.
+            # If the page ignores it (an overlay can silently swallow
+            # ActionChains clicks), fall back to a direct JS click. Either way,
+            # wait for the Leave button and solve the captcha checkbox whenever
+            # Cloudflare shows one.
+            entered = False
+            for attempt in (1, 2):
+                if attempt == 2:
+                    log(f"{raffle_id}: first click had no effect — JS click fallback")
+                    button = self._find_enter_button(wait=5) or button
+                try:
+                    if attempt == 1:
+                        # Human-like mouse movement: curve toward the button.
+                        loc = button.location
+                        size = button.size
+                        target_x = loc["x"] + size["width"] / 2
+                        target_y = loc["y"] + size["height"] / 2
+                        ActionChains(self.driver).move_by_offset(
+                            random.randint(-50, 50), random.randint(-30, 30)
+                        ).pause(random.uniform(0.3, 0.7)).move_to_element(button).pause(
+                            random.uniform(0.5, 1.2)
+                        ).click().perform()
+                    else:
+                        self.driver.execute_script("arguments[0].click();", button)
+                except WebDriverException:
+                    try:
+                        self.driver.execute_script("arguments[0].click();", button)
+                    except WebDriverException:
+                        pass
+                deadline = time.time() + 12
+                while time.time() < deadline:
+                    time.sleep(2)
+                    if self.driver.find_elements(By.ID, "raffle-leave"):
+                        entered = True
+                        break
+                    if "moment" in (self.driver.title or "").lower() or self._cf_frames():
+                        self._click_captcha()
+                if entered:
+                    break
+
+            if not entered:
+                # AJAX may have succeeded without the DOM updating — ask the
+                # server by reloading.
+                self.driver.refresh()
+                time.sleep(random.uniform(4, 6))
+                self._wait_past_cloudflare(20)
+                entered = bool(self.driver.find_elements(By.ID, "raffle-leave"))
+
             if entered:
                 self.entered_this_run += 1
                 log(f"ENTERED {raffle_id} (entries now {self._entries_text()})")
             else:
-                log(f"{raffle_id}: AJAX entry failed — {result.get('message')}")
+                log(f"{raffle_id}: could not confirm entry")
         except WebDriverException as e:
             log(f"{raffle_id}: error ({type(e).__name__})")
         finally:
