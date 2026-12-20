@@ -577,7 +577,12 @@ class RaffleBot:
                         if (m) hash = m[1];
                     }
                     if (!hash && window.ScrapTF && ScrapTF.User) hash = ScrapTF.User.Hash;
-                    ScrapTF.Ajax("viewraffle/EnterRaffle", {raffle: raffleId, hash: hash}, function(r) {
+                    // The server requires the Cloudflare Turnstile token. The real
+                    // payload is {raffle, captcha, rafflekey, password, hash, flag,
+                    // turnstile_token}. The bot's headless Chrome might not render
+                    // the Turnstile widget, so the token can be null — send it anyway.
+                    const turnstile = (window.ScrapTF && ScrapTF.Raffles && ScrapTF.Raffles.TurnstileToken) || null;
+                    ScrapTF.Ajax("viewraffle/EnterRaffle", {raffle: raffleId, hash: hash, turnstile_token: turnstile}, function(r) {
                         callback({success: r.success, message: r.message});
                     }, function(e) {
                         callback({success: false, message: e.message || "Unknown error"});
