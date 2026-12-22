@@ -296,7 +296,7 @@ class RaffleBot:
             return
         log(f"cookie: *** {len(self.cookie_value)} chars, "
             f"sha256={hashlib.sha256(self.cookie_value.encode()).hexdigest()[:10]}")
-        for attempt in (1, 2, 3):
+        for attempt in (1, 2, 3, 4, 5):
             try:
                 self.driver.get(BASE_URL)
             except Exception:
@@ -306,8 +306,8 @@ class RaffleBot:
                 log(f"cookie injection: verified (attempt {attempt})")
                 return
             log(f"cookie injection: not logged in (attempt {attempt}) — retrying")
-            time.sleep(2)
-        log("cookie injection: FAILED after 3 attempts — run is useless without a session")
+            time.sleep(5)
+        log("cookie injection: FAILED after 5 attempts — run is useless without a session")
 
     # ------------------------------------------------------------ cloudflare
 
