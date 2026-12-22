@@ -154,24 +154,10 @@ jobs:
         if: always()
         env:
           DISCORD_WEBHOOK: "${{ secrets.DISCORD_WEBHOOK }}"
-          DISCORD_TOKEN: "${{ secrets.DISCORD_TOKEN }}"
         run: |
           URL="${DISCORD_WEBHOOK:-}"
           if [ -z "$URL" ] || [ "$URL" = "***" ]; then
-            [ -f discord.txt ] && URL="$(tr -d '\r\n' < discord.txt)"
-          fi
-          if [ -z "$URL" ] || [ "$URL" = "***" ]; then
-            URL="$(curl -sf "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/discord.txt" 2>/dev/null | tr -d '\r\n' || true)"
-          fi
-          TOK=""
-          if [ -z "$URL" ]; then
-            TOK="${DISCORD_TOKEN:-}"
-            if [ -z "$TOK" ] || [ "$TOK" = "***" ]; then
-              [ -f discord_token.txt ] && TOK="$(tr -d ' \r\n' < discord_token.txt)"
-            fi
-          fi
-          if [ -z "$URL" ] && [ -z "$TOK" ]; then
-            echo "no Discord webhook or token — skipping post"
+            echo "no Discord webhook — skipping post"
             exit 0
           fi
           LOG="raffle-bot.log"
@@ -187,7 +173,6 @@ jobs:
           [ -n "$OPEN" ] || OPEN="?"
           [ -n "$LIFETIME" ] || LIFETIME="?"
           [ -n "$WON" ] || WON="?"
-          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           MSG="🎟️ Raffle bot — run finished
           Entered: **$OPEN** open raffles
           Lifetime entries: $LIFETIME | Won: $WON
@@ -196,19 +181,12 @@ jobs:
             MSG="$MSG
           ⚠️ cookie looks EXPIRED — paste a fresh scraptf cookie (reply here or in the Hermes chat) and it gets committed"
           fi
-          python - "$URL" "$TOK" "$MSG" <<'PY'
+          python - "$URL" "$MSG" <<'PY'
           import json, sys, urllib.request
-          url, tok, msg = sys.argv[1], sys.argv[2], sys.argv[3]
-          if url:
-              req = urllib.request.Request(url, data=json.dumps({"content": msg}).encode(),
-                                           headers={"Content-Type": "application/json",
-                                                    "User-Agent": "raffle-joiner-v2"})
-          else:
-              req = urllib.request.Request(
-                  "https://discord.com/api/v10/channels/1581140230256201809/messages",
-                  data=json.dumps({"content": msg}).encode(),
-                  headers={"Authorization": f"Bot {tok}", "Content-Type": "application/json",
-                           "User-Agent": "raffle-joiner-v2"})
+          url, msg = sys.argv[1], sys.argv[2]
+          req = urllib.request.Request(url, data=json.dumps({"content": msg}).encode(),
+                                       headers={"Content-Type": "application/json",
+                                                "User-Agent": "raffle-joiner-v2"})
           try:
               with urllib.request.urlopen(req, timeout=30) as r:
                   print("discord post:", r.status)
